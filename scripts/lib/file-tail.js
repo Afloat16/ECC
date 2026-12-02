@@ -4,17 +4,20 @@ const fs = require('fs');
 
 const DEFAULT_TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 
-/** Last `tailBytes` as UTF-8 text; optionally include the raw byte length. Null when unreadable. */
+/** Last `tailBytes` of a regular file as UTF-8; null for unreadable or special files. */
 function readFileTail(filePath, tailBytes, options = {}) {
   let fd;
   try {
-    fd = fs.openSync(filePath, 'r');
+    // Opening a FIFO for reading must not wait for a writer before we can reject it.
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
   } catch {
     return null;
   }
 
   try {
-    const size = fs.fstatSync(fd).size;
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const size = stat.size;
     const start = Math.max(0, size - tailBytes);
     const length = size - start;
     if (length <= 0) {

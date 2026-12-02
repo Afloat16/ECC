@@ -9,6 +9,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
 
 const { readFileTail, DEFAULT_TRANSCRIPT_TAIL_BYTES } = require(path.join(__dirname, '..', '..', 'scripts', 'lib', 'file-tail.js'));
 
@@ -163,6 +164,52 @@ test('context detection retains the latest usage record after short reads', () =
       tokens: 170000, model: 'claude-sonnet-4-6'
     });
   });
+});
+
+if (process.platform !== 'win32') {
+  test('a FIFO without a writer cannot block tail or context reads', () => {
+    const fifo = path.join(dir, 'transcript.fifo');
+    execFileSync('mkfifo', [fifo]);
+    const result = spawnSync(process.execPath, ['-e', `
+      const { readFileTail } = require(process.argv[1]);
+      const { readLatestContextTokens } = require(process.argv[2]);
+      console.log(JSON.stringify([
+        readFileTail(process.argv[3], 1024),
+        readLatestContextTokens(process.argv[3])
+      ]));
+    `, require.resolve('../../scripts/lib/file-tail'),
+    require.resolve('../../scripts/lib/transcript-context'), fifo], {
+      encoding: 'utf8', timeout: 2000
+    });
+    assert.ifError(result.error);
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.deepStrictEqual(JSON.parse(result.stdout), [null, null]);
+  });
+
+  test('a character device is not reported as an empty transcript', () => {
+    assert.strictEqual(readFileTail('/dev/null', 1024), null);
+  });
+
+  test('symlinks to regular transcripts remain readable', () => {
+    const link = path.join(dir, 'linked.txt');
+    fs.symlinkSync(file, link);
+    assert.deepStrictEqual(readFileTail(link, 4), { text: 'cdef', truncated: true });
+  });
+}
+
+test('non-file rejection closes the opened descriptor', () => {
+  const originalStat = fs.fstatSync;
+  let descriptor;
+  fs.fstatSync = fd => {
+    descriptor = fd;
+    return { size: 0, isFile: () => false };
+  };
+  try {
+    assert.strictEqual(readFileTail(file, 1024), null);
+  } finally {
+    fs.fstatSync = originalStat;
+  }
+  assert.throws(() => fs.fstatSync(descriptor), { code: 'EBADF' });
 });
 
 fs.rmSync(dir, { recursive: true, force: true });
