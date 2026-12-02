@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import stat
 import sys
+import tempfile
 from enum import StrEnum
+from pathlib import Path
 
 
 class Color(StrEnum):
@@ -91,12 +94,37 @@ def select_model(models: list[tuple[str, str]]) -> str | None:
             print(f"{Color.YELLOW}Please enter a number.{Color.RESET}")
 
 
+def _write_config_atomic(path: Path, config: str) -> None:
+    # Keep the existing behavior for explicitly symlinked configurations.
+    destination = path.resolve()
+    try:
+        previous_mode = stat.S_IMODE(destination.stat().st_mode)
+    except FileNotFoundError:
+        previous_mode = None
+
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=destination.parent,
+            prefix=".llm-config-", suffix=".tmp", delete=False,
+        ) as output:
+            temporary_path = Path(output.name)
+            output.write(config)
+            output.flush()
+            os.fsync(output.fileno())
+        if previous_mode is not None:
+            temporary_path.chmod(previous_mode)
+        os.replace(temporary_path, destination)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def save_config(provider: str, model: str, persist: bool = False) -> None:
     config = f"LLM_PROVIDER={provider}\nLLM_MODEL={model}\n"
     env_file = ".llm.env"
 
-    with open(env_file, "w") as f:
-        f.write(config)
+    _write_config_atomic(Path(env_file), config)
 
     print(f"\n{Color.GREEN}OK{Color.RESET} Config saved to {Color.CYAN}{env_file}{Color.RESET}")
 
