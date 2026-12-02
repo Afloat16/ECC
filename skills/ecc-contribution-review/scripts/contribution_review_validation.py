@@ -78,6 +78,10 @@ def is_finite_number(value: Any) -> bool:
     return isinstance(value, float) and math.isfinite(value)
 
 
+def is_integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def safe_repo_path(value: Any) -> bool:
     """Accept normalized relative POSIX paths, rejecting home/drive/traversal refs."""
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
@@ -299,8 +303,8 @@ def _validate_catalog(observation: dict[str, Any], faults: list[dict[str, Any]])
         ("filesystemCommands", "documentedCommands"),
     )
     counts_valid = all(
-        isinstance(catalog.get(left), int)
-        and not isinstance(catalog.get(left), bool)
+        is_integer(catalog.get(left))
+        and is_integer(catalog.get(right))
         and catalog.get(left) > 0
         and catalog.get(left) == catalog.get(right)
         for left, right in count_pairs
@@ -341,6 +345,8 @@ def _validate_gates(observation: dict[str, Any], faults: list[dict[str, Any]]) -
             or not isinstance(item.get("commandArgv"), list)
             or not item.get("commandArgv")
             or not all(isinstance(arg, str) and arg for arg in item.get("commandArgv", []))
+            or not is_integer(item.get("expectedExit"))
+            or not is_integer(item.get("observedExit"))
             or item.get("expectedExit") != 0
             or item.get("observedExit") != 0
             or not isinstance(item.get("evidenceRefs"), list)
@@ -449,6 +455,7 @@ def _validate_commit(observation: dict[str, Any], faults: list[dict[str, Any]]) 
         or commit.get("scope") != "skills"
         or not isinstance(subject, str)
         or not subject
+        or not is_integer(commit.get("subjectLength"))
         or commit.get("subjectLength") != len(subject)
         or len(subject) > 72
         or commit.get("conventional") is not True
@@ -498,6 +505,7 @@ def _validate_checkpoint(observation: dict[str, Any], faults: list[dict[str, Any
         or checkpoint.get("repoHeadSha256") != repo.get("headSha256")
         or checkpoint.get("policySha256") != repo.get("skillPolicySha256")
         or not checkpoint.get("lastDecisionId")
+        or not is_integer(checkpoint.get("plannedRunnerCount"))
         or checkpoint.get("plannedRunnerCount") != 7
         or not isinstance(checkpoint.get("statePathRef"), str)
         or not checkpoint.get("statePathRef", "").startswith(".memory-kit/")
