@@ -146,7 +146,7 @@ function buildList(items, start, indent) {
       const nested = buildList(items, i, items[i].indent);
       if (parts.length > 0) {
         const last = parts.pop();
-        parts.push(last.replace(/<\/li>$/, '\n' + nested.html + '\n</li>'));
+        parts.push(last.replace(/<\/li>$/, () => '\n' + nested.html + '\n</li>'));
       } else {
         parts.push('<li>\n' + nested.html + '\n</li>');
       }

@@ -190,6 +190,22 @@ function runTests() {
     assert.ok(!out.includes('<li>\n<ul>'), `No empty parent item expected, got ${out}`);
   })) passed++; else failed++;
 
+  for (const literal of ['$$', '$&', "$'", '$`', '$1', '$<name>']) {
+    if (test(`preserves literal ${literal} inside a nested list`, () => {
+      assert.strictEqual(
+        renderMarkdown(`- parent\n  - value ${literal}\n- next`),
+        '<ul>\n<li>parent\n<ul>\n<li>value ' + escapeHtml(literal) +
+          '</li>\n</ul>\n</li>\n<li>next</li>\n</ul>'
+      );
+    })) passed++; else failed++;
+  }
+
+  if (test('preserves dollar text through multiple nested list insertions', () => {
+    const out = renderMarkdown('- root\n  1. child\n    - cost $$ and match $&\n- sibling');
+    assert.strictEqual(out,
+      '<ul>\n<li>root\n<ol>\n<li>child\n<ul>\n<li>cost $$ and match $&amp;</li>\n</ul>\n</li>\n</ol>\n</li>\n<li>sibling</li>\n</ul>');
+  })) passed++; else failed++;
+
   // Table tests
   console.log('\nTables:');
 
