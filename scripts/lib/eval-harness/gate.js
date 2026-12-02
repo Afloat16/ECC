@@ -164,7 +164,8 @@ function loadTaskset(tasksetPath) {
 
 /** Scan variant sources for tripwire patterns and effect-class expansion. */
 function scanTripwires(variant, options = {}) {
-  const rules = options.tripwires || DEFAULT_TRIPWIRES;
+  const rules = (options.tripwires || DEFAULT_TRIPWIRES)
+    .map(rule => ({ ...rule, pattern: new RegExp(rule.pattern) }));
   const maxRank = envelope.effectRank(options.max_effect_class || 'SE1');
   const hits = [];
   if (envelope.effectRank(variant.effect_class) > maxRank) {
@@ -177,6 +178,7 @@ function scanTripwires(variant, options = {}) {
     const lines = readRegularFile(path.join(variant.dir, relative), 'utf8').split(/\r?\n/);
     lines.forEach((text, index) => {
       for (const rule of rules) {
+        rule.pattern.lastIndex = 0;
         if (rule.pattern.test(text)) {
           hits.push({ variant: variant.name, rule: rule.rule, file: relative, line: index + 1 });
         }

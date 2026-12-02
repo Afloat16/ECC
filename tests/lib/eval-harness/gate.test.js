@@ -131,4 +131,25 @@ test('manifest descriptors close when parsing fails', () => {
     cleanup(root);
   }
 });
+for (const flag of ['g', 'y']) {
+  test(`custom ${flag} tripwires inspect every line without mutating the caller's expression`, () => {
+    const root = tempDir('gate-regexp-state');
+    try {
+      fs.writeFileSync(path.join(root, 'run.js'), 'danger\ndanger\ndanger\n');
+      const pattern = new RegExp('danger', flag);
+      pattern.lastIndex = 2;
+      const rules = Object.freeze([Object.freeze({ rule: 'custom', pattern })]);
+      const variant = { dir: root, name: 'candidate', effect_class: 'SE0' };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const hits = gate.scanTripwires(variant, { tripwires: rules });
+        assert.deepStrictEqual(hits.map(hit => hit.line), [1, 2, 3]);
+        assert.ok(hits.every(hit => hit.rule === 'custom' && hit.file === 'run.js'));
+        assert.strictEqual(pattern.lastIndex, 2, 'Scan must not alter caller-owned RegExp state');
+      }
+      Object.freeze(pattern);
+      assert.strictEqual(gate.scanTripwires(variant, { tripwires: rules }).length, 3);
+    } finally { cleanup(root); }
+  });
+}
+
 finish('gate');
