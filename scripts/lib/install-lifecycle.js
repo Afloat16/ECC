@@ -1220,8 +1220,9 @@ function collectVersionIssues(context, state, issues) {
 }
 
 function collectResolutionDriftIssues(record, context, state, issues) {
+  let desiredPlan;
   try {
-    const desiredPlan = resolveRecordedManifestPlan(record, context);
+    desiredPlan = resolveRecordedManifestPlan(record, context);
 
     if (!compareStringArrays(desiredPlan.selectedModuleIds, state.resolution.selectedModules) || !compareStringArrays(desiredPlan.skippedModuleIds, state.resolution.skippedModules)) {
       issues.push(
@@ -1235,6 +1236,8 @@ function collectResolutionDriftIssues(record, context, state, issues) {
     }
   } catch (error) {
     issues.push(buildIssue('error', 'resolution-unavailable', error.message));
+  } finally {
+    if (typeof desiredPlan?.dispose === 'function') desiredPlan.dispose();
   }
 }
 
@@ -1360,7 +1363,7 @@ function createRepairPlanFromRecord(record, context, options = {}) {
 
   const desiredPlan = resolveRecordedManifestPlan(record, context, options);
 
-  return {
+  const repairPlan = {
     ...desiredPlan,
     statePreview: {
       ...desiredPlan.statePreview,
@@ -1368,6 +1371,9 @@ function createRepairPlanFromRecord(record, context, options = {}) {
       lastValidatedAt: new Date().toISOString()
     }
   };
+  const disposer = Object.getOwnPropertyDescriptor(desiredPlan, 'dispose');
+  if (disposer) Object.defineProperty(repairPlan, 'dispose', disposer);
+  return repairPlan;
 }
 
 function buildAdapterDerivedStatePreview(statePreview, record) {
@@ -1763,9 +1769,17 @@ function applyRecordRepairs(repair, build, plan) {
 }
 
 function repairManagedRecord(repair, build) {
+  const rawPlan = createRepairPlanFromRecord(repair.record, repair.context);
+  try {
+    return repairPreparedManagedRecord(repair, build, rawPlan);
+  } finally {
+    if (typeof rawPlan.dispose === 'function') rawPlan.dispose();
+  }
+}
+
+function repairPreparedManagedRecord(repair, build, rawPlan) {
   const { record, context, options } = repair;
   const { needsOpencodeBuild, opencodeBuildRepairPath } = build;
-  const rawPlan = createRepairPlanFromRecord(record, context);
   require('./install/apply').assertOpenCodeScriptBoundary(rawPlan);
   const {
     migration,

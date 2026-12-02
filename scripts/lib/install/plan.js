@@ -295,6 +295,19 @@ function createManifestInstallPlan(options = {}) {
     sourceUrl: options.sourceUrl || null,
     sourceSha: options.sourceSha || null,
   });
+  try {
+    return buildPreparedManifestInstallPlan(options, {
+      adapter, preparedSource, requestedSourceRoot, projectRoot, target,
+    });
+  } catch (error) {
+    if (typeof preparedSource.cleanup === 'function') preparedSource.cleanup();
+    throw error;
+  }
+}
+
+function buildPreparedManifestInstallPlan(options, {
+  adapter, preparedSource, requestedSourceRoot, projectRoot, target,
+}) {
   const sourceRoot = preparedSource.sourceRoot || requestedSourceRoot;
   const legacyLanguages = Array.isArray(options.legacyLanguages) ? [...options.legacyLanguages] : [];
   const requestProfileId = Object.hasOwn(options, 'requestProfileId') ? options.requestProfileId : options.profileId || null;

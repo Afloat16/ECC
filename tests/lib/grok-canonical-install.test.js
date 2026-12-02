@@ -9,7 +9,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
 const { applyInstallPlan, previewInstallPlan } = require('../../scripts/lib/install-executor');
-const { repairInstalledStates, uninstallInstalledStates } = require('../../scripts/lib/install-lifecycle');
+const { buildDoctorReport, repairInstalledStates, uninstallInstalledStates } = require('../../scripts/lib/install-lifecycle');
 const { createInstallPlanFromRequest } = require('../../scripts/lib/install/runtime');
 const {
   copyGitArchive,
@@ -145,6 +145,44 @@ function inspectWithGrok(fixture) {
 
 function runTests() {
   console.log('\n=== Canonical Grok install contract ===\n');
+
+  if (test('failed manifest planning immediately releases its prepared source snapshot', () => {
+    const fixture = createPinnedFixture();
+    const snapshots = [];
+    const originalMkdtemp = fs.mkdtempSync;
+    fs.mkdtempSync = (prefix, ...args) => {
+      const created = originalMkdtemp(prefix, ...args);
+      if (path.basename(String(prefix)).startsWith('ecc-grok-source-')) snapshots.push(created);
+      return created;
+    };
+    try {
+      assert.throws(() => createInstallPlanFromRequest({
+        ...request(), profileId: 'missing-fixture-profile',
+      }, {
+        sourceRoot: fixture.sourceRoot, projectRoot: fixture.sourceRoot,
+        homeDir: fixture.homeDir, env: {},
+      }), /Unknown install profile/);
+      assert.strictEqual(snapshots.length, 1);
+      assert.strictEqual(fs.existsSync(snapshots[0]), false,
+        'a caller cannot dispose a plan that was never returned');
+      const plan = createPlan(fixture, { hooks: false, mcp: [] });
+      assert.ok(fs.existsSync(plan.sourceRoot), 'successful plans retain their snapshot until disposed');
+      applyInstallPlan(plan);
+      plan.dispose();
+      assert.strictEqual(fs.existsSync(plan.sourceRoot), false);
+      const lifecycleOptions = { repoRoot: fixture.sourceRoot, projectRoot: fixture.sourceRoot, homeDir: fixture.homeDir, targets: ['grok'] };
+      buildDoctorReport(lifecycleOptions);
+      assert.ok(snapshots.every(snapshot => !fs.existsSync(snapshot)), 'doctor releases resolved snapshots');
+      repairInstalledStates({ ...lifecycleOptions, dryRun: true });
+      assert.ok(snapshots.every(snapshot => !fs.existsSync(snapshot)), 'repair preview releases resolved snapshots');
+      repairInstalledStates(lifecycleOptions);
+      assert.ok(snapshots.every(snapshot => !fs.existsSync(snapshot)), 'repair releases resolved snapshots');
+    } finally {
+      fs.mkdtempSync = originalMkdtemp;
+      for (const snapshot of snapshots) fs.rmSync(snapshot, { recursive: true, force: true });
+      fs.rmSync(fixture.parent, { recursive: true, force: true });
+    }
+  })) passed++; else failed++;
 
   if (test('preview and apply use one canonical operation set with explicit capability consent', () => {
     const fixture = createPinnedFixture();
