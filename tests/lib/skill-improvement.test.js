@@ -182,5 +182,49 @@ test('evaluation scaffold compares amended and baseline performance', () => {
   assert.strictEqual(evaluation.recommendation, 'promote-amendment');
 });
 
+test('evaluation excludes unrelated variants from the baseline cohort', () => {
+  const observation = (variant, success, amendmentId = null) => createSkillObservation({
+    task: 'Review API behavior', skill: { id: 'api-design' }, variant, success, amendmentId
+  });
+  const records = [
+    observation('baseline', false), observation('baseline', false),
+    observation('amended', true, 'amend-1'), observation('amended', false, 'amend-1'),
+    ...Array.from({ length: 4 }, () => observation('canary', true)),
+    observation('amended', false, 'other-amendment'),
+    createSkillObservation({ task: 'Other skill', skill: { id: 'other' }, success: true })
+  ];
+  const evaluation = buildSkillEvaluationScaffold('api-design', records, { amendmentId: 'amend-1' });
+  assert.strictEqual(evaluation.baseline.runs, 2);
+  assert.strictEqual(evaluation.baseline.successes, 0);
+  assert.strictEqual(evaluation.amended.runs, 2);
+  assert.strictEqual(evaluation.recommendation, 'promote-amendment');
+});
+
+test('custom variants cannot satisfy the minimum baseline sample size', () => {
+  const records = ['canary', 'experimental', 'amended', 'amended'].map(variant =>
+    createSkillObservation({ task: 'Review API', skill: { id: 'api-design' }, variant, success: true }));
+  const evaluation = buildSkillEvaluationScaffold('api-design', records);
+  assert.strictEqual(evaluation.baseline.runs, 0);
+  assert.strictEqual(evaluation.recommendation, 'insufficient-data');
+});
+
+test('evaluation keeps legacy observations without a variant in the baseline cohort', () => {
+  const observation = createSkillObservation({ task: 'Review API', skill: { id: 'api-design' }, success: false });
+  const legacy = { ...observation };
+  delete legacy.run;
+  const records = [legacy, { ...observation, run: {} }, { ...observation, run: null },
+    { ...observation, run: { variant: '' } }];
+  const evaluation = buildSkillEvaluationScaffold('api-design', records);
+  assert.strictEqual(evaluation.baseline.runs, 4);
+  assert.strictEqual(evaluation.amended.runs, 0);
+  assert.strictEqual(evaluation.recommendation, 'insufficient-data');
+});
+
+test('evaluation keeps baseline when amended outcomes do not improve', () => {
+  const records = ['baseline', 'baseline', 'amended', 'amended'].map(variant =>
+    createSkillObservation({ task: 'Review API', skill: { id: 'api-design' }, variant, success: true }));
+  assert.strictEqual(buildSkillEvaluationScaffold('api-design', records).recommendation, 'keep-baseline');
+});
+
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);
