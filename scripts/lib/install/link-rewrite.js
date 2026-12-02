@@ -28,7 +28,7 @@ function stripTrailingSlash(value) {
 // segments removed.
 function buildInstallIndex(fileMappings) {
   const byFile = new Map();
-  const byDir = new Map();
+  const directoryCandidates = new Map();
 
   for (const mapping of fileMappings || []) {
     const sourceRel = toPosix(mapping.sourceRel);
@@ -39,6 +39,9 @@ function buildInstallIndex(fileMappings) {
 
     byFile.set(sourceRel, destRel);
 
+  }
+
+  for (const [sourceRel, destRel] of byFile) {
     const sourceParts = sourceRel.split('/');
     const destParts = destRel.split('/');
     // Map every source ancestor directory to its installed counterpart by
@@ -46,20 +49,20 @@ function buildInstallIndex(fileMappings) {
     for (let depth = 1; depth < sourceParts.length; depth += 1) {
       const trailing = sourceParts.length - depth;
       const destDepth = destParts.length - trailing;
-      if (destDepth < 1) {
-        continue;
-      }
       const sourceDir = sourceParts.slice(0, depth).join('/');
-      const destDir = destParts.slice(0, destDepth).join('/');
-      // Only record real prefix-insertion mappings (suffix preserved). If a
-      // directory resolves to itself (no namespace change) we skip it so the
-      // rewriter leaves those links alone.
-      if (sourceDir !== destDir) {
-        byDir.set(sourceDir, destDir);
-      }
+      const suffixPreserved = destDepth > 0
+        && sourceParts.slice(depth).join('/') === destParts.slice(destDepth).join('/');
+      const destDir = suffixPreserved ? destParts.slice(0, destDepth).join('/') : null;
+      // A flattened filename or a directory split across destinations cannot
+      // be represented by one directory link. Preserve the source link then.
+      const previous = directoryCandidates.get(sourceDir);
+      directoryCandidates.set(sourceDir,
+        previous === undefined || previous === destDir ? destDir : null);
     }
   }
 
+  const byDir = new Map([...directoryCandidates]
+    .filter(([sourceDir, destDir]) => destDir && sourceDir !== destDir));
   return { byFile, byDir };
 }
 

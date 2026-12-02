@@ -56,6 +56,29 @@ function runTests() {
   let passed = 0;
   let failed = 0;
 
+  if (test('does not invent directory mappings for flattened rule files', () => {
+    const idx = buildInstallIndex([
+      { sourceRel: 'skills/demo/SKILL.md', destRel: 'skills/demo/SKILL.md' },
+      { sourceRel: 'rules/common/style.md', destRel: 'rules/common-style.mdc' },
+    ]);
+    const before = '[Common rules](../../rules/common/)';
+    assert.strictEqual(rewriteRelativeLinks(before, { sourceRel: 'skills/demo/SKILL.md', index: idx }), before);
+    assert.strictEqual(idx.byDir.has('rules/common'), false);
+  })) passed++; else failed++;
+
+  if (test('does not map a split source directory to whichever destination was last', () => {
+    const mappings = [
+      { sourceRel: 'skills/demo/SKILL.md', destRel: 'skills/demo/SKILL.md' },
+      { sourceRel: 'rules/common/a.md', destRel: 'rules/ecc/common/a.md' },
+      { sourceRel: 'rules/common/b.md', destRel: 'custom/common/b.md' },
+    ];
+    for (const order of [mappings, [...mappings].reverse()]) {
+      const idx = buildInstallIndex(order);
+      const before = '[Common rules](../../rules/common/)';
+      assert.strictEqual(rewriteRelativeLinks(before, { sourceRel: 'skills/demo/SKILL.md', index: idx }), before);
+    }
+  })) passed++; else failed++;
+
   const index = buildInstallIndex(claudeNamespaceMappings());
 
   // Parametrize the canonical file-link case over all three affected skills so
