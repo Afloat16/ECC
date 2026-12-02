@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 
 const { ensureDir } = require('../utils');
+const { writeFileAtomic } = require('../atomic-write');
 
 const PROVENANCE_FILE_NAME = '.provenance.json';
 const SKILL_TYPES = Object.freeze({
@@ -166,7 +167,7 @@ function writeProvenance(skillPath, record, options = {}) {
 
   const provenancePath = getProvenancePath(skillDir);
   ensureDir(skillDir);
-  fs.writeFileSync(provenancePath, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+  writeFileAtomic(provenancePath, `${JSON.stringify(record, null, 2)}\n`, { preserveExistingMode: true });
 
   return {
     path: provenancePath,

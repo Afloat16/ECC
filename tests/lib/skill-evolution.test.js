@@ -156,6 +156,51 @@ function runTests() {
       );
     })) passed++; else failed++;
 
+    for (const replacing of [true, false]) {
+      if (test(`preserves provenance on a partial ${replacing ? 'replacement' : 'initial'} write failure`, () => {
+        const fixtureHome = path.join(homeDir, `isolated-provenance-${replacing}`);
+        const options = { repoRoot, homeDir: fixtureHome };
+        const skillDir = createSkill(path.join(fixtureHome, '.claude', 'skills', 'imported'), 'atomic-provenance', '# Imported\n');
+        const file = provenance.getProvenancePath(skillDir);
+        const record = { source: 'original-source', created_at: now, confidence: 0.8, author: 'importer' };
+        if (replacing) provenance.writeProvenance(skillDir, record, options);
+        const before = fs.readdirSync(skillDir).sort();
+        const originalWrite = fs.writeFileSync;
+        const failure = Object.assign(new Error('Injected full disk'), { code: 'ENOSPC' });
+        fs.writeFileSync = (target, content, options) => {
+          if (String(content).includes('replacement-source')) {
+            originalWrite(target, String(content).slice(0, 7), options);
+            throw failure;
+          }
+          return originalWrite(target, content, options);
+        };
+        try {
+          assert.throws(() => provenance.writeProvenance(skillDir,
+            { ...record, source: 'replacement-source' }, options), error => error === failure);
+        } finally { fs.writeFileSync = originalWrite; }
+        if (replacing) assert.deepStrictEqual(provenance.readProvenance(skillDir, options), record);
+        else assert.strictEqual(fs.existsSync(file), false, 'A failed initial write must not publish partial metadata');
+        assert.deepStrictEqual(fs.readdirSync(skillDir).sort(), before, 'Private staging files must be cleaned up');
+        const updated = { ...record, source: 'retry-source' };
+        provenance.writeProvenance(skillDir, updated, options);
+        assert.deepStrictEqual(provenance.readProvenance(skillDir, options), updated);
+      })) passed++; else failed++;
+    }
+
+    if (test('invalid provenance never replaces a valid published record', () => {
+      const options = { repoRoot, homeDir: path.join(homeDir, 'isolated-invalid-provenance') };
+      const skillDir = createSkill(path.join(options.homeDir, '.claude', 'skills', 'imported'), 'validated', '# Imported\n');
+      const record = { source: 'original-source', created_at: now, confidence: 0.8, author: 'importer' };
+      provenance.writeProvenance(skillDir, record, options);
+      const before = fs.readFileSync(provenance.getProvenancePath(skillDir));
+      for (const invalid of [null, [], { ...record, source: '' }, { ...record, created_at: null },
+        { ...record, created_at: 'not-a-date' }, { ...record, confidence: NaN },
+        { ...record, confidence: -0.1 }, { ...record, author: '' }]) {
+        assert.throws(() => provenance.writeProvenance(skillDir, invalid, options), /Invalid provenance/);
+        assert.deepStrictEqual(fs.readFileSync(provenance.getProvenancePath(skillDir)), before);
+      }
+    })) passed++; else failed++;
+
     if (test('exports the consolidated module surface from index.js', () => {
       assert.strictEqual(skillEvolution.provenance, provenance);
       assert.strictEqual(skillEvolution.versioning, versioning);

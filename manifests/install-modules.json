@@ -69,6 +69,7 @@
         "scripts/astra-review.js",
         "scripts/harness-audit.js",
         "scripts/skills-health.js",
+        "scripts/lib/atomic-write.js",
         "scripts/lib/skill-evolution",
         "scripts/lib/install/claude-settings-lock.js",
         "scripts/lib/astra-review",
