@@ -56,6 +56,25 @@ function runTests() {
   let passed = 0;
   let failed = 0;
 
+  if (test('rewrites encoded file paths while preserving URL query and fragment suffixes', () => {
+    const idx = buildInstallIndex([
+      { sourceRel: 'skills/demo/SKILL.md', destRel: 'skills/demo/SKILL.md' },
+      { sourceRel: 'rules/common/guide (advanced).md', destRel: 'rules/ecc/common/guide (advanced).md' },
+    ]);
+    const before = '[Guide](../../rules/common/guide%20%28advanced%29.md?view=source#examples)';
+    assert.strictEqual(rewriteRelativeLinks(before, { sourceRel: 'skills/demo/SKILL.md', index: idx }),
+      '[Guide](../../rules/ecc/common/guide%20%28advanced%29.md?view=source#examples)');
+  })) passed++; else failed++;
+
+  if (test('rewrites query-bearing paths and preserves malformed percent escapes', () => {
+    const idx = buildInstallIndex(claudeNamespaceMappings());
+    const sourceRel = 'skills/react-patterns/SKILL.md';
+    assert.strictEqual(rewriteRelativeLinks('[Hooks](../../rules/react/hooks.md?raw=1)', { sourceRel, index: idx }),
+      '[Hooks](../../rules/ecc/react/hooks.md?raw=1)');
+    const malformed = '[Bad](../../rules/react/%ZZ.md)';
+    assert.strictEqual(rewriteRelativeLinks(malformed, { sourceRel, index: idx }), malformed);
+  })) passed++; else failed++;
+
   const index = buildInstallIndex(claudeNamespaceMappings());
 
   // Parametrize the canonical file-link case over all three affected skills so

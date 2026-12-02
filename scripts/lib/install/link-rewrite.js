@@ -125,12 +125,18 @@ function rewriteRelativeLinks(content, options) {
     lines[i] = lines[i].replace(
       INLINE_LINK_PATTERN,
       (match, open, target, title, close) => {
-        // Preserve any `#fragment` so anchors survive the rewrite.
-        const hashIdx = target.indexOf('#');
-        const pathPart = hashIdx === -1 ? target : target.slice(0, hashIdx);
-        const fragment = hashIdx === -1 ? '' : target.slice(hashIdx);
+        // Query strings and fragments are URL suffixes, not filesystem names.
+        const suffixIndex = target.search(/[?#]/);
+        const encodedPath = suffixIndex === -1 ? target : target.slice(0, suffixIndex);
+        const suffix = suffixIndex === -1 ? '' : target.slice(suffixIndex);
 
-        if (isExternalOrAnchor(pathPart)) {
+        if (isExternalOrAnchor(encodedPath)) {
+          return match;
+        }
+        let pathPart;
+        try {
+          pathPart = decodeURIComponent(encodedPath);
+        } catch {
           return match;
         }
 
@@ -153,7 +159,9 @@ function rewriteRelativeLinks(content, options) {
         if (posix.normalize(rewritten) === posix.normalize(pathPart)) {
           return match;
         }
-        return `${open}${rewritten}${fragment}${title || ''}${close}`;
+        const encoded = rewritten.split('/').map(segment => encodeURIComponent(segment)
+          .replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
+        return `${open}${encoded}${suffix}${title || ''}${close}`;
       }
     );
   }
