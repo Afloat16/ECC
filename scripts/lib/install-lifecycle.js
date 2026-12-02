@@ -483,16 +483,16 @@ function uninstallRemovePath(operation, trustedRoot) {
 
 // Restore the pre-install content when the operation recorded it. Returns
 // null when nothing was recorded so the caller can fall through.
-function restorePreviousContent(operation, trustedRoot) {
+function restorePreviousContent(operation, trustedRoot, writeOptions) {
   const previousContent = getOperationPreviousContent(operation);
   if (previousContent !== null) {
-    writeContainedFile(operation.destinationPath, previousContent, trustedRoot, 'uninstall');
+    writeContainedFile(operation.destinationPath, previousContent, trustedRoot, 'uninstall', undefined, writeOptions);
     return uninstallNoop();
   }
 
   const previousJson = getOperationPreviousJson(operation);
   if (previousJson !== undefined) {
-    writeContainedFile(operation.destinationPath, formatJson(previousJson), trustedRoot, 'uninstall');
+    writeContainedFile(operation.destinationPath, formatJson(previousJson), trustedRoot, 'uninstall', undefined, writeOptions);
     return uninstallNoop();
   }
 
@@ -607,7 +607,20 @@ function uninstallClaudeSettings(operation, trustedRoot, options) {
 }
 
 function uninstallRemoveOperation(operation, trustedRoot) {
-  return restorePreviousContent(operation, trustedRoot) || uninstallNoop();
+  if (getContainedExistingPath(operation.destinationPath, trustedRoot, 'uninstall', {
+    allowFinalSymlink: true,
+  })) return uninstallRetained(operation);
+
+  try {
+    return restorePreviousContent(operation, trustedRoot, {
+      expectedContent: { kind: 'absent' },
+    }) || uninstallNoop();
+  } catch (error) {
+    // Another writer can recreate the removed path after the initial check.
+    // The exclusive restore must leave that replacement and its receipt intact.
+    if (error.code === 'EEXIST') return uninstallRetained(operation);
+    throw error;
+  }
 }
 
 function executeUninstallOperation(operation, trustedRoot, options = {}) {

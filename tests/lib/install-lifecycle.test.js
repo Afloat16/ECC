@@ -3757,6 +3757,68 @@ function runTests() {
     }
   })) passed++; else failed++;
 
+  if (test('uninstall retains files recreated after a recorded remove operation', () => {
+    for (const kind of ['file', 'symlink']) {
+      const root = createTempDir('install-uninstall-recreated-');
+      const targetRoot = path.join(root, '.cursor');
+      const destinationPath = path.join(targetRoot, 'legacy.json');
+      const userPath = path.join(root, 'user.json');
+      try {
+        fs.mkdirSync(targetRoot);
+        fs.writeFileSync(userPath, 'new user content\n');
+        if (kind === 'symlink') fs.symlinkSync(userPath, destinationPath);
+        else fs.writeFileSync(destinationPath, 'new user content\n');
+        const recorded = writeCursorState(root, {
+          operations: [managedOperation('remove', destinationPath, { previousContent: 'pre-install content\n' })],
+        });
+        const result = uninstallInstalledStates({ homeDir: root, projectRoot: root, targets: ['cursor'] });
+        assert.strictEqual(result.results[0].status, 'partial', kind);
+        assert.deepStrictEqual(result.results[0].retainedPaths, [destinationPath]);
+        assert.strictEqual(fs.readFileSync(destinationPath, 'utf8'), 'new user content\n');
+        assert.strictEqual(fs.readFileSync(userPath, 'utf8'), 'new user content\n');
+        assert.strictEqual(fs.lstatSync(destinationPath).isSymbolicLink(), kind === 'symlink');
+        assert.ok(fs.existsSync(recorded.installStatePath));
+      } finally {
+        cleanup(root);
+      }
+    }
+  })) passed++; else failed++;
+
+  if (test('uninstall does not overwrite a file created immediately before snapshot restoration', () => {
+    const root = createTempDir('install-uninstall-restore-race-');
+    const targetRoot = path.join(root, '.cursor');
+    const destinationPath = path.join(targetRoot, 'legacy.json');
+    let inserted = false;
+    const fileSystem = {
+      ...fs,
+      openSync(candidate, flags, ...args) {
+        if (!inserted && candidate === destinationPath && typeof flags === 'number'
+          && (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR))) {
+          inserted = true;
+          fs.writeFileSync(destinationPath, 'late user content\n');
+        }
+        return fs.openSync(candidate, flags, ...args);
+      },
+    };
+    const isolatedUninstall = createFileSystemLoader(fileSystem)(
+      require.resolve('../../scripts/lib/install-lifecycle')
+    ).uninstallInstalledStates;
+    try {
+      fs.mkdirSync(targetRoot);
+      const recorded = writeCursorState(root, {
+        operations: [managedOperation('remove', destinationPath, { previousJson: { old: true } })],
+      });
+      const result = isolatedUninstall({ homeDir: root, projectRoot: root, targets: ['cursor'] });
+      assert.strictEqual(inserted, true);
+      assert.strictEqual(result.results[0].status, 'partial');
+      assert.deepStrictEqual(result.results[0].retainedPaths, [destinationPath]);
+      assert.strictEqual(fs.readFileSync(destinationPath, 'utf8'), 'late user content\n');
+      assert.ok(fs.existsSync(recorded.installStatePath));
+    } finally {
+      cleanup(root);
+    }
+  })) passed++; else failed++;
+
   if (test('uninstall restores previous JSON snapshots for template and remove operations', () => {
     const homeDir = createTempDir('install-lifecycle-home-');
     const projectRoot = createTempDir('install-lifecycle-project-');
