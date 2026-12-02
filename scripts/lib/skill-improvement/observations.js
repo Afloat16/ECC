@@ -78,6 +78,26 @@ function appendSkillObservation(observation, options = {}) {
   return outputPath;
 }
 
+function isOptionalString(value) {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+function isSkillObservation(record) {
+  if (!record || record.schemaVersion !== OBSERVATION_SCHEMA_VERSION) {
+    return false;
+  }
+
+  const { skill, outcome, run } = record;
+  return Boolean(
+    skill && typeof skill.id === 'string' && skill.id.trim().length > 0
+    && outcome && typeof outcome.success === 'boolean'
+    && [record.task, skill.path, outcome.error, outcome.feedback].every(isOptionalString)
+    && (run === undefined || run === null || (
+      typeof run === 'object' && !Array.isArray(run) && isOptionalString(run.variant)
+    ))
+  );
+}
+
 function readSkillObservations(options = {}) {
   const observationPath = path.resolve(options.observationsPath || getSkillObservationsPath(options));
   if (!fs.existsSync(observationPath)) {
@@ -94,7 +114,7 @@ function readSkillObservations(options = {}) {
         return null;
       }
     })
-    .filter(record => record && record.schemaVersion === OBSERVATION_SCHEMA_VERSION);
+    .filter(isSkillObservation);
 }
 
 module.exports = {

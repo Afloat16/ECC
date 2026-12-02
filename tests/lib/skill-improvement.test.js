@@ -182,5 +182,60 @@ test('evaluation scaffold compares amended and baseline performance', () => {
   assert.strictEqual(evaluation.recommendation, 'promote-amendment');
 });
 
+test('observation reader skips malformed structured records without losing valid neighbors', () => {
+  const projectRoot = makeProjectRoot('ecc-skill-malformed-');
+  try {
+    const valid = createSkillObservation({
+      task: 'Review API', skill: { id: 'api-design' }, success: false,
+      error: 'missing retry guidance', feedback: 'Needs a retry example'
+    });
+    const invalid = [
+      { schemaVersion: valid.schemaVersion },
+      { ...valid, skill: null },
+      { ...valid, skill: { id: 42 } },
+      { ...valid, skill: { id: '   ' } },
+      { ...valid, skill: { id: 'api-design', path: {} } },
+      { ...valid, outcome: null },
+      { ...valid, outcome: { success: 'false' } },
+      { ...valid, outcome: { success: false, error: {} } },
+      { ...valid, outcome: { success: false, feedback: [] } },
+      { ...valid, task: {} },
+      { ...valid, run: [] },
+      { ...valid, run: 0 },
+      { ...valid, run: { variant: {} } }
+    ];
+    const observationPath = path.join(projectRoot, 'imported.jsonl');
+    const legacy = { ...valid, skill: { id: 'api-design' }, run: null };
+    fs.writeFileSync(observationPath, [
+      JSON.stringify(valid), '{truncated', ...invalid.map(record => JSON.stringify(record)),
+      JSON.stringify(null), JSON.stringify({ schemaVersion: 'future-version' }),
+      JSON.stringify(legacy), ''
+    ].join('\n'));
+    const records = readSkillObservations({ observationsPath: observationPath });
+    assert.deepStrictEqual(records, [valid, legacy]);
+    const report = buildSkillHealthReport(records);
+    assert.strictEqual(report.totalObservations, 2);
+    assert.strictEqual(report.skills[0].failures, 2);
+  } finally {
+    cleanup(projectRoot);
+  }
+});
+
+test('observation reader accepts sparse legacy details and a missing journal', () => {
+  const projectRoot = makeProjectRoot('ecc-skill-legacy-');
+  try {
+    assert.deepStrictEqual(readSkillObservations({ projectRoot }), []);
+    const legacy = {
+      schemaVersion: 'ecc.skill-observation.v1',
+      skill: { id: 'api-design' }, outcome: { success: true }
+    };
+    appendSkillObservation(legacy, { projectRoot });
+    assert.deepStrictEqual(readSkillObservations({ projectRoot }), [legacy]);
+    assert.strictEqual(buildSkillHealthReport(readSkillObservations({ projectRoot })).skills[0].successes, 1);
+  } finally {
+    cleanup(projectRoot);
+  }
+});
+
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);
