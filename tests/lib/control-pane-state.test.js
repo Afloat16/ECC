@@ -860,6 +860,27 @@ async function runTests() {
     passed++;
   else failed++;
 
+  if (await test('knowledge recall preserves Unicode query words and combining marks', async () => {
+    const entities = [
+      { id: 1, name: 'Pinned default' }, { id: 2, name: '发布指南' },
+      { id: 3, name: 'বাংলা নির্দেশিকা' }, { id: 4, name: 'Résumé reference' }
+    ].map(entity => ({ entityType: 'note', summary: '', metadata: {}, updatedAt: '2026-06-03', ...entity }));
+    const observations = [{ entityId: 1, summary: 'Default information', pinned: true, priority: 10 }];
+    for (const [query, id, term] of [
+      ['发布', 2, '发布'], ['বাংলা', 3, 'বাংলা'], ['RÉSUMÉ', 4, 'résumé']
+    ]) {
+      const results = recallKnowledgeEntries({ entities, observations, relationCounts: new Map(), query });
+      assert.deepStrictEqual(results.map(result => result.entity.id), [id], query);
+      assert.deepStrictEqual(results[0].matchedTerms, [term], query);
+    }
+    assert.deepStrictEqual(recallKnowledgeEntries({
+      entities, observations, relationCounts: new Map(), query: '不存在'
+    }), [], 'An unmatched Unicode query must not become an unfiltered pinned feed');
+    const defaults = recallKnowledgeEntries({ entities, observations, relationCounts: new Map(), query: '' });
+    assert.strictEqual(defaults[0].entity.id, 1, 'An intentionally empty query keeps the pinned feed');
+  })) passed++;
+  else failed++;
+
   console.log(`\nResults: Passed: ${passed}, Failed: ${failed}`);
   process.exit(failed > 0 ? 1 : 0);
 }

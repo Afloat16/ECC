@@ -303,7 +303,7 @@ function readRelationCounts(db) {
 function tokenize(value) {
   return String(value || '')
     .toLowerCase()
-    .split(/[^a-z0-9_.-]+/g)
+    .split(/[^\p{L}\p{N}\p{M}_.-]+/gu)
     .map(token => token.trim())
     .filter(token => token.length >= 2);
 }
