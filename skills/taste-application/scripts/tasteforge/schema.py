@@ -15,6 +15,7 @@ documentation or cross-checking against the canonical implementation.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -38,6 +39,9 @@ def validate(instance: Any, schema: dict, path: str = "$") -> list[str]:
     problems: list[str] = []
     if not isinstance(schema, dict):
         return [f"{path}: schema itself is not an object"]
+
+    if isinstance(instance, float) and not math.isfinite(instance):
+        return [f"{path}: non-finite numbers are not valid JSON values"]
 
     expected_type = schema.get("type")
     if expected_type is not None:
