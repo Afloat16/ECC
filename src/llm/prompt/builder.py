@@ -97,8 +97,14 @@ class PromptBuilder:
         lines = []
         required = params.get("required", [])
         for name, spec in params["properties"].items():
-            prop_type = spec.get("type", "any")
-            desc = spec.get("description", "")
+            if isinstance(spec, bool):
+                prop_type = "any" if spec else "never"
+                desc = "" if spec else "No value is permitted by this schema."
+            elif isinstance(spec, dict):
+                prop_type = spec.get("type", "any")
+                desc = spec.get("description", "")
+            else:
+                raise TypeError(f"Tool parameter {name!r} must be a schema object or boolean")
             required_mark = "(required)" if name in required else "(optional)"
             lines.append(f"  - {name}: {prop_type} {required_mark} - {desc}")
         return "\n".join(lines) if lines else str(params)
