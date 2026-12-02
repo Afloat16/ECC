@@ -504,28 +504,26 @@ function createMemoryMcpService(options = {}) {
 }
 
 function writeMessage(output, message) {
-  if (!message) return Promise.resolve();
+  if (!message) return Promise.resolve(true);
+  if (output.destroyed || output.writableEnded) return Promise.resolve(false);
   const serialized = `${JSON.stringify(message)}\n`;
   return new Promise(resolve => {
     let settled = false;
-    const finish = () => {
+    const finish = success => {
       if (settled) return;
       settled = true;
-      output.removeListener('drain', finish);
-      output.removeListener('error', finish);
-      output.removeListener('close', finish);
-      resolve();
+      output.removeListener('error', fail);
+      output.removeListener('close', fail);
+      resolve(success);
     };
-    output.once('error', finish);
-    output.once('close', finish);
+    const fail = () => finish(false);
+    output.once('error', fail);
+    output.once('close', fail);
     try {
-      if (output.write(serialized)) {
-        finish();
-      } else {
-        output.once('drain', finish);
-      }
+      // Acceptance into a Writable buffer does not mean the write succeeded.
+      output.write(serialized, error => finish(!error));
     } catch {
-      finish();
+      fail();
     }
   });
 }
@@ -542,39 +540,56 @@ function runStdioServer({
   let queuedBytes = 0;
   let processing = false;
   let overloaded = false;
+  let disconnected = false;
+
+  const disconnect = () => {
+    disconnected = true;
+    queue.length = 0;
+    queuedBytes = 0;
+    pending = Buffer.alloc(0);
+    if (typeof input.destroy === 'function') input.destroy();
+    else if (typeof input.pause === 'function') input.pause();
+  };
+  // Writable emits errors after invoking a failed write's callback, so retain
+  // a transport-level listener even after the individual write has settled.
+  output.on('error', disconnect);
+  output.once('close', disconnect);
+  const send = async message => {
+    if (!await writeMessage(output, message)) disconnect();
+  };
 
   const drainQueue = async () => {
     if (processing) return;
     processing = true;
-    while (queue.length > 0) {
+    while (!disconnected && queue.length > 0) {
       const frame = queue.shift();
       queuedBytes -= frame.bytes;
       if (frame.response) {
-        await writeMessage(output, frame.response);
+        await send(frame.response);
       } else {
         try {
           const message = JSON.parse(frame.line.toString('utf8').replace(/\r$/, ''));
-          await writeMessage(output, await service.handle(message));
+          await send(await service.handle(message));
         } catch (error) {
           const response = error instanceof SyntaxError
             ? jsonRpcError(null, -32700, 'Invalid JSON.')
             : jsonRpcError(null, -32603, 'Internal MCP server error.');
-          await writeMessage(output, response);
+          await send(response);
         }
       }
     }
     processing = false;
-    if (overloaded) {
+    if (overloaded && !disconnected) {
       overloaded = false;
-      await writeMessage(
-        output,
+      await send(
         jsonRpcError(null, -32000, 'MCP transport queue limit exceeded.')
       );
     }
-    if (typeof input.resume === 'function' && !input.destroyed) input.resume();
+    if (!disconnected && typeof input.resume === 'function' && !input.destroyed) input.resume();
   };
 
   const enqueue = frame => {
+    if (disconnected) return false;
     if (
       queue.length >= MAX_PENDING_MESSAGES
       || queuedBytes + frame.bytes > MAX_PENDING_BYTES
@@ -608,7 +623,7 @@ function runStdioServer({
   };
 
   input.on('data', chunk => {
-    if (overloaded) return;
+    if (overloaded || disconnected) return;
     const incoming = Buffer.from(chunk);
     let cursor = 0;
     while (cursor < incoming.length) {
@@ -643,7 +658,7 @@ function runStdioServer({
   });
 
   input.on('error', () => {
-    void writeMessage(output, jsonRpcError(null, -32603, 'MCP input stream failed.'));
+    void send(jsonRpcError(null, -32603, 'MCP input stream failed.'));
   });
 
   return service;

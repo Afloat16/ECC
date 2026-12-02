@@ -463,6 +463,30 @@ async function main() {
     }
   });
 
+  await test('an asynchronous output failure stops dispatch without an unhandled error', async () => {
+    const source = `
+      import { PassThrough, Writable } from 'node:stream';
+      import { runStdioServer } from ${JSON.stringify(pathToFileURL(SERVER).href)};
+      const input = new PassThrough();
+      let writes = 0;
+      const output = new Writable({ write(_chunk, _encoding, callback) {
+        writes++;
+        setImmediate(() => callback(Object.assign(new Error('closed output'), { code: 'EPIPE' })));
+      }});
+      const service = runStdioServer({ input, output, serviceOptions: { harness: 'claude' } });
+      const handle = service.handle.bind(service);
+      let dispatched = 0;
+      service.handle = message => { dispatched++; return handle(message); };
+      input.once('close', () => console.log(JSON.stringify({ dispatched, writes, inputDestroyed: input.destroyed })));
+      input.write([1, 2, 3].map(id => JSON.stringify({ jsonrpc: '2.0', id, method: 'ping' })).join('\\n') + '\\n');
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+      encoding: 'utf8', timeout: 3000,
+    });
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.deepStrictEqual(JSON.parse(result.stdout), { dispatched: 1, writes: 1, inputDestroyed: true });
+  });
+
   await test('rejects an oversized partial line and recovers at the next message boundary', async () => {
     const {
       MAX_MESSAGE_BYTES,
