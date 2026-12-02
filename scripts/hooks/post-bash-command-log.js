@@ -307,7 +307,13 @@ function appendOnly(filePath, data) {
   const descriptor = fs.openSync(filePath, 'a', LOG_FILE_MODE);
   try {
     if (process.platform !== 'win32') fs.fchmodSync(descriptor, LOG_FILE_MODE);
-    fs.writeSync(descriptor, data);
+    const buffer = Buffer.from(data, 'utf8');
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = fs.writeSync(descriptor, buffer, offset, buffer.length - offset, null);
+      if (written <= 0) throw new Error('Command log write made no progress');
+      offset += written;
+    }
   } finally { fs.closeSync(descriptor); }
 }
 

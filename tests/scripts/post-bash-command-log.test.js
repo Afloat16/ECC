@@ -5,7 +5,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const scriptPath = path.join(__dirname, '..', '..', 'scripts', 'hooks', 'post-bash-command-log.js');
-const { LOG_MAX_BYTES, sanitizeCommand } = require(scriptPath);
+const { LOG_MAX_BYTES, sanitizeCommand, run } = require(scriptPath);
 
 function test(name, fn) {
   try {
@@ -42,6 +42,54 @@ function readLogSnapshot(filename) {
 
 let passed = 0;
 let failed = 0;
+
+if (test('command appends complete short writes without splitting Unicode bytes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-log-short-write-'));
+  const previousConfig = process.env.CLAUDE_CONFIG_DIR;
+  const originalOpen = fs.openSync;
+  const originalWrite = fs.writeSync;
+  let appendDescriptor;
+  let shortWrites = 0;
+  process.env.CLAUDE_CONFIG_DIR = root;
+  fs.openSync = (filename, flags, ...args) => {
+    const descriptor = originalOpen(filename, flags, ...args);
+    if (flags === 'a') appendDescriptor = descriptor;
+    return descriptor;
+  };
+  fs.writeSync = (descriptor, data, ...args) => {
+    if (descriptor !== appendDescriptor) return originalWrite(descriptor, data, ...args);
+    shortWrites++;
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    const offset = Buffer.isBuffer(data) ? (args[0] || 0) : 0;
+    const length = Buffer.isBuffer(data) ? args[1] : buffer.length;
+    return originalWrite(descriptor, buffer, offset, Math.min(3, length), null);
+  };
+  try {
+    const command = 'printf "你好 🌍"';
+    const raw = JSON.stringify({ tool_input: { command } });
+    assert.strictEqual(run(raw, 'audit'), raw);
+    const content = fs.readFileSync(path.join(root, 'bash-commands.log'), 'utf8');
+    assert.ok(content.endsWith(`${command}\n`), content);
+    assert.ok(shortWrites > 1);
+    assert.strictEqual(content.split('\n').length, 2);
+    shortWrites = 0;
+    fs.writeSync = (descriptor, data, ...args) => {
+      if (descriptor !== appendDescriptor) return originalWrite(descriptor, data, ...args);
+      if (++shortWrites > 3) throw new Error('unexpected write retry');
+      return 0;
+    };
+    assert.strictEqual(run(raw, 'audit'), raw);
+    assert.strictEqual(shortWrites, 1, 'zero-byte writes must not spin');
+    assert.strictEqual(fs.readFileSync(path.join(root, 'bash-commands.log'), 'utf8'), content);
+    assert.ok(!fs.existsSync(path.join(root, 'bash-commands.log.lock')));
+  } finally {
+    fs.openSync = originalOpen;
+    fs.writeSync = originalWrite;
+    if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previousConfig;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})) passed++; else failed++;
 
 if (
   test('sanitizeCommand redacts common secret formats', () => {
