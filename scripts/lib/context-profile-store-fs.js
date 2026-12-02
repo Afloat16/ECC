@@ -72,10 +72,29 @@ function writeExclusive(file, bytes) {
   const before = inspect(file, true);
   if (before.stat) throw new Error(`Managed file already exists: ${file}`);
   const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600);
-  try { recheck(before.chain); fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); }
-  finally { fs.closeSync(fd); }
-  recheck(before.chain);
-  syncDirectory(path.dirname(file));
+  let identity;
+  let failure;
+  try {
+    identity = fs.fstatSync(fd);
+    recheck(before.chain);
+    fs.writeFileSync(fd, bytes);
+    fs.fsyncSync(fd);
+  } catch (error) { failure = error; }
+  // A close error must not replace the original write/flush error, and the
+  // descriptor must not be retried after a possibly successful close.
+  try { fs.closeSync(fd); } catch (error) { failure ||= error; }
+  if (!failure) {
+    try { recheck(before.chain); syncDirectory(path.dirname(file)); }
+    catch (error) { failure = error; }
+  }
+  if (failure) {
+    try {
+      recheck(before.chain);
+      const current = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (identity && current?.isFile() && same(identity, current)) fs.unlinkSync(file);
+    } catch { /* Preserve the original failure and any unverified replacement. */ }
+    throw failure;
+  }
 }
 
 function jsonBytes(value) { return Buffer.from(`${stableStringify(value)}\n`); }

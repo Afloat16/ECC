@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { withFixture, write } = require('./helpers/context-fixture');
 
 const store = () => require('../../scripts/lib/context-profile-store');
+const storage = require('../../scripts/lib/context-profile-store-fs');
 
 test('managed path decomposition preserves Windows drive and UNC roots', () => {
   const { pathSegments } = require('../../scripts/lib/context-profile-store-fs');
@@ -22,6 +23,116 @@ function fixture(run) {
     finally { fs.rmSync(parent, { recursive: true, force: true }); }
   });
 }
+
+for (const stage of ['lock', 'payload', 'receipt']) {
+  test(`a partial ${stage} write does not strand profile recovery`, context => fixture(options => {
+    const first = store().applyStore(options);
+    const originalOpen = fs.openSync;
+    const originalWrite = fs.writeFileSync;
+    const descriptors = new Map();
+    const failure = Object.assign(new Error(`Injected ${stage} disk failure`), { code: 'ENOSPC' });
+    let injected = false;
+    context.mock.method(fs, 'openSync', (file, ...args) => {
+      const fd = originalOpen(file, ...args);
+      descriptors.set(fd, file);
+      return fd;
+    });
+    context.mock.method(fs, 'writeFileSync', (target, bytes, ...args) => {
+      const file = typeof target === 'number' ? descriptors.get(target) : target;
+      const matches = typeof file === 'string' && (stage === 'lock' ? path.basename(file) === '.lock'
+        : stage === 'receipt' ? path.dirname(file) === path.join(options.stateRoot, 'receipts')
+          : file.includes(`${path.sep}stage-`) && file.endsWith('SKILL.md'));
+      if (!injected && matches) {
+        injected = true;
+        originalWrite(target, Buffer.from(bytes).subarray(0, 7), ...args);
+        throw failure;
+      }
+      return originalWrite(target, bytes, ...args);
+    });
+    try {
+      assert.throws(() => store().applyStore({ ...options, profileId: 'full@1' }), error => error === failure);
+      assert.equal(injected, true);
+    } finally { context.mock.restoreAll(); }
+    const recovered = store().recoverStore({ stateRoot: options.stateRoot });
+    assert.equal(recovered.recoveryRequired, false);
+    assert.equal(recovered.revision, stage === 'receipt' ? first.revision + 1 : first.revision);
+    assert.equal(store().applyStore({ ...options, profileId: 'full@1' }).selectedIds.length, 5);
+  }));
+}
+
+for (const replacement of ['file', 'directory', 'missing']) {
+test(`failed exclusive writes preserve ${replacement} replacement state and the original error`, context => fixture((_options, parent) => {
+  const file = path.join(parent, 'record');
+  const moved = path.join(parent, 'moved-creation');
+  const originalWrite = fs.writeFileSync;
+  const failure = Object.assign(new Error('Injected partial write'), { code: 'ENOSPC' });
+  context.mock.method(fs, 'writeFileSync', (target, bytes, ...args) => {
+    if (typeof target !== 'number') return originalWrite(target, bytes, ...args);
+    originalWrite(target, 'partial', ...args);
+    fs.renameSync(file, moved);
+    if (replacement === 'file') originalWrite(file, 'replacement owner');
+    if (replacement === 'directory') fs.mkdirSync(file);
+    throw failure;
+  });
+  try { assert.throws(() => storage.writeExclusive(file, Buffer.from('complete')), error => error === failure); }
+  finally { context.mock.restoreAll(); }
+  if (replacement === 'file') assert.equal(fs.readFileSync(file, 'utf8'), 'replacement owner');
+  if (replacement === 'directory') assert.equal(fs.statSync(file).isDirectory(), true);
+  if (replacement === 'missing') assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.readFileSync(moved, 'utf8'), 'partial');
+}));
+}
+
+test('exclusive creation never replaces an already occupied path', () => fixture((_options, parent) => {
+  const file = path.join(parent, 'existing-record');
+  fs.writeFileSync(file, 'user record');
+  assert.throws(() => storage.writeExclusive(file, Buffer.from('replacement')), /already exists/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'user record');
+}));
+
+for (const fault of ['flush', 'close', 'write-and-close', 'cleanup', 'identity']) {
+  test(`exclusive creation handles ${fault} failure without replacing the primary error`, context => fixture((_options, parent) => {
+    const file = path.join(parent, 'exclusive-record');
+    const primary = Object.assign(new Error(`Injected ${fault} failure`), { code: 'EIO' });
+    const secondary = new Error('secondary cleanup failure');
+    const write = fs.writeFileSync;
+    const close = fs.closeSync;
+    let closes = 0;
+    if (fault === 'flush') context.mock.method(fs, 'fsyncSync', () => { throw primary; });
+    if (fault === 'identity') context.mock.method(fs, 'fstatSync', () => { throw primary; });
+    if (fault === 'write-and-close' || fault === 'cleanup') {
+      context.mock.method(fs, 'writeFileSync', (target, ...args) => { write(target, 'partial', ...args.slice(1)); throw primary; });
+    }
+    if (fault === 'close' || fault === 'write-and-close') {
+      context.mock.method(fs, 'closeSync', fd => {
+        closes++; close(fd); throw fault === 'close' ? primary : secondary;
+      });
+    }
+    if (fault === 'cleanup') context.mock.method(fs, 'unlinkSync', () => { throw secondary; });
+    try { assert.throws(() => storage.writeExclusive(file, Buffer.from('complete')), error => error === primary); }
+    finally { context.mock.restoreAll(); }
+    assert.equal(fs.existsSync(file), fault === 'cleanup' || fault === 'identity');
+    if (fault === 'close' || fault === 'write-and-close') assert.equal(closes, 1, 'A possibly closed descriptor must not be closed twice');
+    if (fault === 'cleanup') assert.equal(fs.readFileSync(file, 'utf8'), 'partial');
+    if (fault === 'identity') assert.equal(fs.statSync(file).size, 0, 'An unverified identity must be preserved');
+  }));
+}
+
+test('exclusive creation cleans its own file when parent-directory flush fails', context => fixture((_options, parent) => {
+  if (process.platform === 'win32') { context.skip('Directory fsync is POSIX-only'); return; }
+  const file = path.join(parent, 'directory-sync-record');
+  const original = fs.fsyncSync;
+  const failure = Object.assign(new Error('Injected directory fsync failure'), { code: 'EIO' });
+  context.mock.method(fs, 'fsyncSync', fd => {
+    if (fs.fstatSync(fd).isDirectory()) throw failure;
+    return original(fd);
+  });
+  try { assert.throws(() => storage.writeExclusive(file, Buffer.from('complete')), error => error === failure); }
+  finally { context.mock.restoreAll(); }
+  assert.equal(fs.existsSync(file), false);
+  storage.writeExclusive(file, Buffer.from('retry'));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'retry');
+}));
 
 test('preview is deterministic and does not create a state root', () => fixture(options => {
   const first = store().previewStore(options);
