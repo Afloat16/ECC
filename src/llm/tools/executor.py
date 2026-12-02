@@ -71,8 +71,18 @@ class ToolRegistry:
 
 
 class ToolExecutor:
-    def __init__(self, registry: ToolRegistry | None = None) -> None:
+    """Execute tools, optionally offloading thread-safe synchronous functions.
+
+    ``offload_sync_tools=True`` keeps blocking tools off the async event loop.
+    Leave it disabled for thread-affine resources or loop-bound sync factories.
+    Cancelling an await does not stop a synchronous call already running.
+    """
+
+    def __init__(
+        self, registry: ToolRegistry | None = None, *, offload_sync_tools: bool = False
+    ) -> None:
         self.registry = registry or ToolRegistry()
+        self.offload_sync_tools = offload_sync_tools
 
     def execute(self, tool_call: ToolCall) -> ToolResult:
         func = self.registry.get(tool_call.name)
@@ -113,7 +123,13 @@ class ToolExecutor:
             )
 
         try:
-            result = func(**tool_call.arguments)
+            is_async = inspect.iscoroutinefunction(func) or inspect.iscoroutinefunction(
+                getattr(func, "__call__", None)
+            )
+            if self.offload_sync_tools and not is_async:
+                result = await asyncio.to_thread(func, **tool_call.arguments)
+            else:
+                result = func(**tool_call.arguments)
             if inspect.isawaitable(result):
                 result = await result
             content = result if isinstance(result, str) else str(result)
