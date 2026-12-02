@@ -114,6 +114,45 @@ test('normalizeServerEntry redacts secrets hidden in args, not just env, and fla
   assert.strictEqual(record.hasSecrets, true, 'arg-carried secret should set hasSecrets');
 });
 
+test('redactUrl decodes query names before identifying credentials', () => {
+  const input = 'https://mcp.example/sse?%74oken=small-secret&api%5Fkey=another-secret&mode=read';
+  const safe = redactUrl(input);
+  assert.strictEqual(safe, 'https://mcp.example/sse?%74oken=***&api%5Fkey=***&mode=read');
+});
+
+test('URL credential fields cannot leak into canonical reports or signatures', () => {
+  for (const key of ['password', 'passwd', 'client_secret', 'authorization', 'auth', 'credential']) {
+    const secret = `private-value-for-${key}`;
+    const record = normalizeServerEntry({ name: 'remote', type: 'http', url: `https://mcp.example/?${key}=${secret}` });
+    assert.ok(!JSON.stringify(record).includes(secret), `${key} must be redacted everywhere`);
+    assert.strictEqual(record.hasSecrets, true);
+  }
+});
+
+test('redactUrl removes all userinfo when it contains an unescaped at sign', () => {
+  assert.strictEqual(redactUrl('https://alice:p@ss@mcp.example/sse'), 'https://***@mcp.example/sse');
+});
+
+test('URL arguments are redacted before stdio records and signatures are stored', () => {
+  const record = normalizeServerEntry({
+    name: 'proxy', command: 'npx', args: ['proxy', '--url', 'https://alice:private-password@mcp.example/?%74oken=private-token'],
+  });
+  assert.ok(!JSON.stringify(record).includes('private-password'));
+  assert.ok(!JSON.stringify(record).includes('private-token'));
+  assert.deepStrictEqual(record.args, ['proxy', '--url', 'https://***@mcp.example/?%74oken=***']);
+  assert.strictEqual(record.hasSecrets, true);
+});
+
+test('redactUrl keeps public parameters, malformed escapes and fragments intact', () => {
+  const input = 'https://mcp.example/sse?mode=read&bad%ZZ=public#section?token=example';
+  assert.strictEqual(redactUrl(input), input);
+});
+
+test('argument URL redaction keeps ordinary patterns and handles inline URLs', () => {
+  const args = ['--pattern=a?token=public', 'literal//user@example', '--url=https://mcp.example/?token=private'];
+  assert.deepStrictEqual(redactArgs(args), [args[0], args[1], '--url=https://mcp.example/?token=***']);
+});
+
 test('buildSignature collapses identical stdio configs and distinguishes http', () => {
   const a = buildSignature({ transport: 'stdio', command: 'npx', args: ['-y', 'pkg'] });
   const b = buildSignature({ transport: 'stdio', command: 'npx', args: ['-y', 'pkg'] });

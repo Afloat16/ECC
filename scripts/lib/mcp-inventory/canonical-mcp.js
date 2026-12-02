@@ -22,6 +22,7 @@ const SECRET_VALUE_PATTERNS = [
 
 // A CLI flag whose following value is a secret (e.g. --modelApiKey sk-...).
 const SECRET_FLAG_PATTERN = /(^|[-_])(api[-_]?key|apikey|token|secret|password|passwd|auth|credential|access[-_]?key|private[-_]?key)$/i;
+const SECRET_QUERY_KEY_PATTERN = /^(?:token|key|api[_-]?key|access[_-]?token|secret|client[_-]?secret|password|passwd|auth|authorization|credentials?)$/i;
 
 function looksLikeSecretValue(value) {
   if (typeof value !== 'string') {
@@ -72,7 +73,8 @@ function redactArgs(args) {
       continue;
     }
 
-    result.push(current);
+    const urlArgument = current.match(/^((?:--?[A-Za-z0-9_-]+=)?)([a-z][a-z0-9+.-]*:\/\/[\s\S]+)$/i);
+    result.push(urlArgument ? `${urlArgument[1]}${redactUrl(urlArgument[2])}` : current);
   }
 
   return result;
@@ -84,9 +86,20 @@ function redactUrl(url) {
     return url;
   }
 
-  let safe = url.replace(/\/\/[^/@]+@/, `//${REDACTED}@`);
-  safe = safe.replace(/([?&](?:token|key|api[_-]?key|access[_-]?token|secret)=)[^&]+/gi, `$1${REDACTED}`);
-  return safe;
+  const fragmentStart = url.indexOf('#');
+  const fragment = fragmentStart < 0 ? '' : url.slice(fragmentStart);
+  let safe = (fragmentStart < 0 ? url : url.slice(0, fragmentStart))
+    .replace(/\/\/[^/?#]*@/, `//${REDACTED}@`);
+  safe = safe.replace(/([?&])([^=&#]+)=([^&#]*)/g, (match, separator, key) => {
+    let decodedKey;
+    try {
+      decodedKey = decodeURIComponent(key.replace(/\+/g, ' '));
+    } catch {
+      return match;
+    }
+    return SECRET_QUERY_KEY_PATTERN.test(decodedKey) ? `${separator}${key}=${REDACTED}` : match;
+  });
+  return safe + fragment;
 }
 
 function isObject(value) {
