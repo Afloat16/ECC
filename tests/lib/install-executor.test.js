@@ -191,6 +191,31 @@ function runTests() {
   let passed = 0;
   let failed = 0;
 
+  if (test('transformed script installs preserve source permissions and remain executable', () => {
+    if (process.platform === 'win32') return;
+    const root = createTempDir('install-transform-mode-');
+    try {
+      const sourceRoot = path.join(root, 'source');
+      const homeDir = path.join(root, 'home');
+      writeManifestSourceFixture(sourceRoot);
+      const sourcePath = writeFile(sourceRoot, 'src/app.js', '#!/usr/bin/env node\nconsole.log("template");\n');
+      fs.chmodSync(sourcePath, 0o750);
+      const raw = createManifestInstallPlan({ sourceRoot, homeDir, moduleIds: ['fixture-core'], target: 'claude' });
+      const operations = raw.operations.map(operation => operation.sourcePath === sourcePath
+        ? { ...operation, contentTransform: { type: 'text-replace', search: 'template', replace: 'installed' } }
+        : operation);
+      const plan = { ...raw, operations, statePreview: { ...raw.statePreview, operations } };
+      applyInstallPlan(plan);
+      const destinationPath = operations.find(operation => operation.sourcePath === sourcePath).destinationPath;
+      assert.strictEqual(fs.statSync(destinationPath).mode & 0o777, 0o750);
+      const execution = spawnSync(destinationPath, [], { encoding: 'utf8' });
+      assert.strictEqual(execution.status, 0, execution.error?.message || execution.stderr);
+      assert.strictEqual(execution.stdout, 'installed\n');
+    } finally {
+      cleanup(root);
+    }
+  })) passed++; else failed++;
+
   if (test('lists legacy and local rule languages while ignoring common', () => {
     const sourceRoot = createTempDir('install-executor-source-');
     try {

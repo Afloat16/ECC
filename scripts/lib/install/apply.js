@@ -50,6 +50,7 @@ const {
 const { cleanupLegacyOpencodeInstall, getLegacyLocationForPlan, inspectLegacyOpencodeState,
   verifyManagedLegacyFile } = require('./opencode-legacy-migration');
 const { writeFileNoFollow } = require('./guarded-write');
+const { readFileWithMetadataNoFollow } = require('./contained-fs');
 const { withOpenCodeInstallLocks } = require('./opencode-install-lock');
 const {
   completeExcludedPathsReconciliation,
@@ -1098,9 +1099,10 @@ function applyInstallPlanLocked(rawPlan, dependencies = {}, settingsLockHeld = f
         && isMarkdownPath(operation.destinationPath)
       );
       if (operation.kind === 'copy-file' && (operation.contentTransform || needsLinkRewrite)) {
+        const source = readFileWithMetadataNoFollow(operation.sourcePath, 'utf8');
         const transformed = transformInstallContent(
           operation,
-          fs.readFileSync(operation.sourcePath, 'utf8')
+          source.content
         );
         const installedContent = needsLinkRewrite
           ? rewriteRelativeLinks(transformed, {
@@ -1109,19 +1111,16 @@ function applyInstallPlanLocked(rawPlan, dependencies = {}, settingsLockHeld = f
           })
           : transformed;
         const writeOptions = getOpenCodeActivationWriteOptions(operation, activationSnapshot);
-        if (writeOptions.expectedContent) {
-          writeFileNoFollow(operation.destinationPath, installedContent, {
-            ...writeOptions,
-            action: 'install OpenCode activation',
-            validateDestination(destinationPath) {
-              assertSafeInstallOperation(appliedPlan, { destinationPath });
-              assertSafeClaudeSkillOperation(appliedPlan, { destinationPath });
-              return destinationPath;
-            },
-          });
-        } else {
-          fs.writeFileSync(operation.destinationPath, installedContent, 'utf8');
-        }
+        writeFileNoFollow(operation.destinationPath, installedContent, {
+          ...writeOptions,
+          mode: source.mode & 0o777,
+          action: writeOptions.expectedContent ? 'install OpenCode activation' : 'install transformed file',
+          validateDestination(destinationPath) {
+            assertSafeInstallOperation(appliedPlan, { destinationPath });
+            assertSafeClaudeSkillOperation(appliedPlan, { destinationPath });
+            return destinationPath;
+          },
+        });
         writtenDestinations.add(operation.destinationPath);
         continue;
       }
