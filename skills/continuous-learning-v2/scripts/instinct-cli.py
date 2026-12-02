@@ -701,19 +701,19 @@ def _append_observations(from_project_dir: Path, into_project_dir: Path) -> int:
 
     into_file = into_project_dir / "observations.jsonl"
     into_file.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        lines = from_file.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return 0
-
+    lines = [line for line in from_file.read_text(encoding="utf-8").split("\n") if line.strip()]
     if not lines:
         return 0
 
-    with open(into_file, "a", encoding="utf-8") as f:
-        for line in lines:
-            if line.strip():
-                f.write(line.rstrip("\n") + "\n")
-    return len([line for line in lines if line.strip()])
+    with open(into_file, "a+b") as f:
+        f.seek(0, os.SEEK_END)
+        separator = b""
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                separator = b"\n"
+        f.write(separator + ("\n".join(lines) + "\n").encode("utf-8"))
+    return len(lines)
 
 
 def load_all_instincts(project: dict, include_global: bool = True) -> "list[dict]":
@@ -1908,8 +1908,12 @@ def _cmd_projects_merge(args) -> int:
         print(f"Destination project '{into_id}' not found.", file=sys.stderr)
         return 1
 
-    from_counts = _project_counts(from_id)
-    into_counts = _project_counts(into_id)
+    try:
+        from_counts = _project_counts(from_id)
+        into_counts = _project_counts(into_id)
+    except (OSError, UnicodeError) as error:
+        print(f"Cannot read project observations: {error}", file=sys.stderr)
+        return 1
     print(f"Merge: {from_id} -> {into_id}")
     print(f"  Source: {from_counts['personal']} personal, {from_counts['inherited']} inherited, {from_counts['observations']} observations")
     print(f"  Destination before merge: {into_counts['personal']} personal, {into_counts['inherited']} inherited, {into_counts['observations']} observations")
@@ -1940,7 +1944,11 @@ def _cmd_projects_merge(args) -> int:
         into_project_dir / "instincts" / "inherited",
         inherited_existing,
     )
-    observations_moved = _append_observations(from_project_dir, into_project_dir)
+    try:
+        observations_moved = _append_observations(from_project_dir, into_project_dir)
+    except (OSError, UnicodeError) as error:
+        print(f"Cannot merge project observations: {error}", file=sys.stderr)
+        return 1
 
     registry.pop(from_id, None)
     destination = registry.get(into_id, {})
