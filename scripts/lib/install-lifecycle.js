@@ -255,7 +255,7 @@ function fileMatchesRecordedContent(filePath, operation) {
 }
 
 function isMarkdownPath(filePath) {
-  return /\.(md|mdx|markdown)$/i.test(String(filePath || ''));
+  return /\.(md|mdx|markdown|mdc)$/i.test(String(filePath || ''));
 }
 
 function buildLinkIndexForOperations(operations, trustedRoot) {

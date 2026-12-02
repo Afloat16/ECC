@@ -66,7 +66,7 @@ const { transformInstallContent } = require('./content-transform');
 const { assertScriptBoundary, isScriptBoundary } = require('./opencode-script-boundary');
 
 function isMarkdownPath(filePath) {
-  return /\.(md|mdx|markdown)$/i.test(String(filePath || ''));
+  return /\.(md|mdx|markdown|mdc)$/i.test(String(filePath || ''));
 }
 
 // Map every copy-file operation to { sourceRel, destRel } so relative links in

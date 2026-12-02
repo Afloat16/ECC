@@ -191,6 +191,38 @@ function runTests() {
   let passed = 0;
   let failed = 0;
 
+  for (const phase of ['install', 'repair']) {
+    if (test(`Cursor ${phase} rewrites links between flattened .mdc rules`, () => {
+      const root = createTempDir('install-cursor-rule-links-');
+      try {
+        const sourceRoot = path.join(root, 'source');
+        const projectRoot = path.join(root, 'project');
+        const homeDir = path.join(root, 'home');
+        writeManifestSourceFixture(sourceRoot);
+        const manifestPath = path.join(sourceRoot, 'manifests', 'install-modules.json');
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        writeJson(sourceRoot, 'manifests/install-modules.json', {
+          ...manifest, modules: manifest.modules.map(module => ({ ...module, targets: ['cursor'], paths: ['rules'] })),
+        });
+        writeFile(sourceRoot, 'rules/common/start.md', '[Next](../typescript/next.md)\n');
+        writeFile(sourceRoot, 'rules/typescript/next.md', '# Next\n');
+        const plan = createManifestInstallPlan({
+          sourceRoot, projectRoot, homeDir, target: 'cursor', moduleIds: ['fixture-core'],
+        });
+        applyInstallPlan(plan);
+        const installed = path.join(projectRoot, '.cursor', 'rules', 'common-start.mdc');
+        if (phase === 'repair') {
+          fs.rmSync(installed);
+          const result = repairInstalledStates({ repoRoot: sourceRoot, projectRoot, homeDir, targets: ['cursor'] });
+          assert.strictEqual(result.summary.errorCount, 0);
+        }
+        assert.strictEqual(fs.readFileSync(installed, 'utf8'), '[Next](typescript-next.mdc)\n');
+      } finally {
+        cleanup(root);
+      }
+    })) passed++; else failed++;
+  }
+
   if (test('lists legacy and local rule languages while ignoring common', () => {
     const sourceRoot = createTempDir('install-executor-source-');
     try {
