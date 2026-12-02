@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -131,4 +132,35 @@ test('manifest descriptors close when parsing fails', () => {
     cleanup(root);
   }
 });
+test('taskset content and digest stay bound to the same read snapshot', () => {
+  const root = tempDir('taskset-snapshot');
+  const file = path.join(root, 'taskset.json');
+  const first = JSON.stringify({ version: '1', family: 'example', tasks: [{ id: 'first', input: 'α', expected: 1 }] }, null, 2) + '\n';
+  const next = JSON.stringify({ version: '2', family: 'example', tasks: [{ id: 'next', input: 'β', expected: 2 }] });
+  const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(file, first);
+  const read = fs.readFileSync;
+  let replaced = false;
+  fs.readFileSync = function(target, ...args) {
+    const content = read.call(this, target, ...args);
+    if (target === file && !replaced) {
+      replaced = true;
+      fs.writeFileSync(file, next);
+    }
+    return content;
+  };
+  try {
+    const loaded = gate.loadTaskset(file);
+    assert.ok(replaced, 'Replacement must occur after the first read');
+    assert.strictEqual(loaded.tasks[0].id, 'first');
+    assert.strictEqual(loaded.digest, digest(first), 'Digest must identify the returned task data');
+    const reloaded = gate.loadTaskset(file);
+    assert.strictEqual(reloaded.tasks[0].id, 'next');
+    assert.strictEqual(reloaded.digest, digest(next));
+  } finally {
+    fs.readFileSync = read;
+    cleanup(root);
+  }
+});
+
 finish('gate');

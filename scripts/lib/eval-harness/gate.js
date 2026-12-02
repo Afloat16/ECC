@@ -149,7 +149,8 @@ function loadVariant(dir) {
 
 function loadTaskset(tasksetPath) {
   const resolved = path.resolve(tasksetPath);
-  const taskset = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+  const tasksetBytes = fs.readFileSync(resolved);
+  const taskset = JSON.parse(tasksetBytes.toString('utf8'));
   if (!taskset || typeof taskset !== 'object' || !taskset.version || !taskset.family || !Array.isArray(taskset.tasks) || taskset.tasks.length === 0) {
     throw new GateError('gate.taskset_invalid', 'taskset needs version, family, and a non-empty tasks array');
   }
@@ -159,7 +160,7 @@ function loadTaskset(tasksetPath) {
       throw new GateError('gate.taskset_invalid', 'every task needs id, input, and expected');
     }
   }
-  return { ...taskset, path: resolved, digest: sha256Hex(fs.readFileSync(resolved)) };
+  return { ...taskset, path: resolved, digest: sha256Hex(tasksetBytes) };
 }
 
 /** Scan variant sources for tripwire patterns and effect-class expansion. */
