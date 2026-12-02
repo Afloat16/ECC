@@ -1854,12 +1854,33 @@ def _cmd_projects_delete(args) -> int:
     return 0
 
 
+def _project_has_stored_data(project_id: str) -> bool:
+    """Keep any stored file or symlink, including unparsed and pending memories."""
+    project_dir = PROJECTS_DIR / project_id
+
+    def scan_error(error):
+        raise error
+
+    try:
+        if project_dir.is_symlink():
+            return True
+        if not project_dir.exists():
+            return False
+        for root, directories, files in os.walk(project_dir, onerror=scan_error):
+            if files or any((Path(root) / name).is_symlink() for name in directories):
+                return True
+    except OSError:
+        # An unreadable directory is not evidence that its contents are empty.
+        return True
+    return False
+
+
 def _cmd_projects_gc(args) -> int:
     registry = load_registry()
     candidates = [
         project_id
         for project_id in sorted(registry)
-        if _validate_project_id(project_id) and _project_counts(project_id)["total"] == 0
+        if _validate_project_id(project_id) and not _project_has_stored_data(project_id)
     ]
 
     if not candidates:
