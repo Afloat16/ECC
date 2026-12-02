@@ -95,35 +95,18 @@ class StylePack:
     # ---- inspect / validate ----------------------------------------------
     def inspect(self) -> dict[str, Any]:
         """Validate every artifact against its schema; return a full report."""
-        errors: list[str] = []
+        errors: list[str] = list(self.problems)
         warnings: list[str] = []
 
         self._check("pack.json (manifest)", self.manifest,
                     schema.PACK_MANIFEST_SCHEMA, errors)
 
-        grade = self.read_json(self.grade_path)
-        if grade:
-            self._check("grade.json", grade, schema.GRADE_SCHEMA, errors)
-        elif self.grade_path.exists():
-            errors.append("grade.json: unreadable JSON")
-        else:
-            warnings.append("grade.json: missing (pack has no measured grade)")
-
-        cadence = self.read_json(self.cadence_path)
-        if cadence:
-            self._check("cadence.json", cadence, schema.CADENCE_SCHEMA, errors)
-        elif self.cadence_path.exists():
-            errors.append("cadence.json: unreadable JSON")
-        else:
-            warnings.append("cadence.json: missing (pack has no measured cadence)")
-
-        spec = self.read_json(self.spec_path)
-        if spec:
-            self._check("spec.json", spec, schema.SPEC_SCHEMA, errors)
-        elif self.spec_path.exists():
-            errors.append("spec.json: unreadable JSON")
-        else:
-            warnings.append("spec.json: missing (pack has no distilled spec)")
+        grade = self._inspect_json(self.grade_path, schema.GRADE_SCHEMA, errors,
+                                   warnings, "measured grade")
+        cadence = self._inspect_json(self.cadence_path, schema.CADENCE_SCHEMA, errors,
+                                     warnings, "measured cadence")
+        spec = self._inspect_json(self.spec_path, schema.SPEC_SCHEMA, errors,
+                                  warnings, "distilled spec")
 
         if not self.grounding_path.exists():
             warnings.append("grounding.txt: missing (no measured ground truth)")
@@ -138,6 +121,9 @@ class StylePack:
             warnings.append("props: none present")
         lut_present = self.lut_path.exists()
 
+        inventory = self.manifest.get("artifacts", {})
+        if not isinstance(inventory, dict):
+            inventory = {}
         status = "valid" if not errors else "invalid"
         return {
             "name": self.name,
@@ -145,7 +131,7 @@ class StylePack:
             "manifest_version": self.manifest.get("version"),
             "refs": self.manifest.get("refs", []),
             "artifacts": {
-                "lut": self.manifest.get("artifacts", {}).get("lut") if lut_present else None,
+                "lut": inventory.get("lut") if lut_present else None,
                 "lut_present": lut_present,
                 "grade": bool(grade),
                 "cadence": bool(cadence),
@@ -169,6 +155,19 @@ class StylePack:
             "validation": {"status": status, "errors": errors, "warnings": warnings},
         }
 
+    def _inspect_json(self, path: Path, schem: dict, errors: list[str],
+                      warnings: list[str], description: str) -> dict:
+        if not path.exists():
+            warnings.append(f"{path.name}: missing (pack has no {description})")
+            return {}
+        try:
+            payload = self.read_json(path)
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            errors.append(f"{path.name}: cannot read JSON: {error}")
+            return {}
+        self._check(path.name, payload, schem, errors)
+        return payload if isinstance(payload, dict) else {}
+
     @staticmethod
     def _check(label: str, payload: dict, schem: dict, errors: list[str]) -> None:
         problems = schema.validate(payload, schem)
@@ -185,7 +184,9 @@ def load(path: str | Path) -> StylePack:
         )
     try:
         sp.manifest = json.loads(sp.manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        if not isinstance(sp.manifest, dict):
+            raise ValueError("expected a JSON object")
+    except (OSError, UnicodeError, ValueError) as exc:
         sp.manifest = {}
         sp.problems.append(f"pack.json: {exc}")
     return sp
