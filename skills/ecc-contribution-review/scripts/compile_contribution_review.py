@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,22 @@ def checksum(value: Any) -> str:
 def reject_nonstandard_json_number(value: str) -> None:
     """Reject Python json's non-standard NaN and Infinity extensions."""
     raise ValueError(f"non-standard JSON number: {value}")
+
+
+def finite_json_float(value: str) -> float:
+    """Reject finite JSON literals that overflow Python's float representation."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("JSON number exceeds the finite numeric range")
+    return number
+
+
+def unique_json_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous observations instead of silently keeping the last claim."""
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("duplicate JSON object member")
+    return members
 
 
 def mapping(data: dict[str, Any], field: str) -> dict[str, Any]:
@@ -322,6 +339,8 @@ def main() -> int:
         observation = json.loads(
             args.observation.read_text(encoding="utf-8"),
             parse_constant=reject_nonstandard_json_number,
+            parse_float=finite_json_float,
+            object_pairs_hook=unique_json_members,
         )
     except (OSError, UnicodeError, ValueError, RecursionError) as error:
         print(f"error: cannot read observation JSON: {error}", file=sys.stderr)
@@ -331,9 +350,7 @@ def main() -> int:
         packet = compile_contract(
             observation, args.observation, capsule_file_written=capsule_written
         )
-        rendered = (
-            json.dumps(packet, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        )
+        rendered = json.dumps(packet, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
         rendered.encode("utf-8")
     except (UnicodeError, ValueError, RecursionError) as error:
         print(f"error: cannot compile observation JSON: {error}", file=sys.stderr)
