@@ -5,6 +5,9 @@
  */
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const { KIND_BY_TYPE, buildSendArgs, createEccMessageSink, resolveEccBin } = require('../../scripts/lib/control-pane/message-sink');
 const { createProximityDispatcher } = require('../../scripts/lib/control-pane/proximity');
@@ -56,6 +59,56 @@ test('createEccMessageSink: a failing command propagates (dispatcher will count 
 
 test('resolveEccBin: honors explicit override', () => {
   assert.strictEqual(resolveEccBin({ binPath: '/x/ecc-tui' }), '/x/ecc-tui');
+});
+
+for (const platform of ['win32', 'linux', 'darwin']) {
+  test(`resolveEccBin: discovers ${platform} release/debug builds before PATH fallback`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-message-bin-'));
+    const previous = process.env.ECC_TUI_BIN;
+    delete process.env.ECC_TUI_BIN;
+    try {
+      const name = platform === 'win32' ? 'ecc-tui.exe' : 'ecc-tui';
+      const release = path.join(root, 'ecc2', 'target', 'release', name);
+      const debug = path.join(root, 'ecc2', 'target', 'debug', name);
+      for (const file of [release, debug]) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'binary fixture');
+      }
+      assert.strictEqual(resolveEccBin({ repoRoot: root, platform }), release);
+      const calls = [];
+      const send = createEccMessageSink({ repoRoot: root, platform, runCommand: (bin, args) => calls.push({ bin, args }) });
+      send({ fromSession: 'a', toSession: 'b', content: 'hello', msgType: 'proximity_transmit' });
+      assert.strictEqual(calls[0].bin, release);
+      fs.unlinkSync(release);
+      assert.strictEqual(resolveEccBin({ repoRoot: root, platform }), debug);
+      fs.unlinkSync(debug);
+      assert.strictEqual(resolveEccBin({ repoRoot: root, platform }), name);
+      process.env.ECC_TUI_BIN = '  custom-ecc-binary  ';
+      assert.strictEqual(resolveEccBin({ repoRoot: root, platform }), 'custom-ecc-binary');
+      assert.strictEqual(resolveEccBin({ repoRoot: root, platform, binPath: 'explicit-binary' }), 'explicit-binary');
+    } finally {
+      if (previous === undefined) delete process.env.ECC_TUI_BIN;
+      else process.env.ECC_TUI_BIN = previous;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('resolveEccBin: uses the native platform when a whitespace-only override is ignored', () => {
+  const previous = process.env.ECC_TUI_BIN;
+  process.env.ECC_TUI_BIN = '   ';
+  try {
+    const resolved = resolveEccBin();
+    assert.strictEqual(path.basename(resolved), process.platform === 'win32' ? 'ecc-tui.exe' : 'ecc-tui');
+  } finally {
+    if (previous === undefined) delete process.env.ECC_TUI_BIN;
+    else process.env.ECC_TUI_BIN = previous;
+  }
+});
+
+test('buildSendArgs: unknown message types retain the query fallback', () => {
+  const args = buildSendArgs({ fromSession: 'a', toSession: 'b', content: 'intent', msgType: 'unknown' });
+  assert.deepStrictEqual(args.slice(6, 8), ['--kind', 'query']);
 });
 
 test('dispatcher: fires once then suppresses the same trigger within cooldown', () => {
