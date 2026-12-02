@@ -143,6 +143,27 @@ function runTests() {
     }
   })) passed++; else failed++;
 
+  if (test('cursor planning ignores malformed unselected MCP configuration', () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-cursor-selection-'));
+    try {
+      fs.mkdirSync(path.join(repoRoot, 'rules', 'common'), { recursive: true });
+      fs.writeFileSync(path.join(repoRoot, 'rules', 'common', 'testing.md'), '# Testing');
+      fs.writeFileSync(path.join(repoRoot, '.mcp.json'), '{ incomplete');
+      const adapter = getInstallTargetAdapter('cursor');
+      const input = { repoRoot, projectRoot: path.join(repoRoot, 'project') };
+      const operations = adapter.planOperations({
+        ...input, modules: [{ id: 'rules-core', paths: ['rules'] }],
+      });
+      assert.strictEqual(operations.length, 1);
+      assert.ok(operations[0].destinationPath.endsWith('common-testing.mdc'));
+      assert.throws(() => adapter.planOperations({
+        ...input, modules: [{ id: 'platform-configs', paths: ['mcp-configs'] }],
+      }), /Failed to parse .mcp.json/);
+    } finally {
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  })) passed++; else failed++;
+
   if (test('resolves cursor adapter root and install-state path from project root', () => {
     const adapter = getInstallTargetAdapter('cursor');
     const projectRoot = '/workspace/app';

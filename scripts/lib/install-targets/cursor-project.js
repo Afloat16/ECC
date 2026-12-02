@@ -132,12 +132,14 @@ module.exports = createInstallTargetAdapter({
     }
 
     return entries.flatMap(({ module, sourceRelativePath }) => {
-      const cursorMcpOperation = createJsonMergeOperation({
-        moduleId: module.id,
-        repoRoot,
-        sourceRelativePath: '.mcp.json',
-        destinationPath: path.join(targetRoot, 'mcp.json'),
-      });
+      const cursorMcpOperation = ['.cursor', 'mcp-configs'].includes(sourceRelativePath)
+        ? createJsonMergeOperation({
+          moduleId: module.id,
+          repoRoot,
+          sourceRelativePath: '.mcp.json',
+          destinationPath: path.join(targetRoot, 'mcp.json'),
+        })
+        : null;
 
       if (sourceRelativePath === 'AGENTS.md') {
         // Cursor treats nested AGENTS.md files as directory context; do not
