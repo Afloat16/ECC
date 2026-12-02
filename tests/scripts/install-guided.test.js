@@ -251,6 +251,23 @@ function runGuidedPtyFixture(exchanges) {
     );
   });
 
+  await test('JSON mode never prompts for a harness even when attached to a terminal', async () => {
+    const output = capture();
+    const errorOutput = capture();
+    let prompts = 0;
+    let plans = 0;
+    const code = await main(['--json', '--dry-run'], {
+      interactive: true, output, errorOutput,
+      terminal: { question: async () => { prompts += 1; return 'codex'; } },
+      createPlan: async () => { plans += 1; return {}; },
+    });
+    assert.strictEqual(code, 1);
+    assert.strictEqual(prompts, 0);
+    assert.strictEqual(plans, 0);
+    assert.strictEqual(output.read(), '');
+    assert.match(JSON.parse(errorOutput.read()).error.message, /--harness/);
+  });
+
   await test('runs one preflight, one confirmation, and one apply for all selected harnesses', async () => {
     const output = capture();
     const terminal = fakeTerminal(['y']);

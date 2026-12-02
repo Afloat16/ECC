@@ -189,8 +189,8 @@ function selectedHarnessIds(options) {
 
 function validateExecutionMode(options, interactive) {
   const harnesses = selectedHarnessIds(options);
-  if (!interactive && harnesses.length === 0) {
-    throw new Error('Non-interactive guided install requires at least one --harness.');
+  if ((!interactive || options.json) && harnesses.length === 0) {
+    throw new Error('Non-interactive and JSON guided install require at least one --harness.');
   }
   const requiresExplicit = !interactive || options.json;
   if (requiresExplicit && harnesses.includes('claude') && (!options.claudeScope || !options.claudeHooks)) {
