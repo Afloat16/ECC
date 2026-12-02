@@ -133,6 +133,40 @@ async function runTests() {
   let passed = 0;
   let failed = 0;
 
+  if (await test('formats IPv6 URLs and routes bracketed IPv6 Host headers', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-control-pane-ipv6-'));
+    let app;
+    try {
+      app = createControlPaneServer({
+        host: '::1', port: 0, repoRoot: tempDir, cwd: tempDir,
+        dbPath: path.join(tempDir, 'missing-ecc2.db'), stateDbPath: path.join(tempDir, 'missing-state.db'),
+        env: { HOME: tempDir, USERPROFILE: tempDir }, allowActions: false
+      });
+      // Use an IPv4 transport so this test also runs on hosts without IPv6;
+      // routing and advertised URLs still use the configured IPv6 host.
+      await new Promise((resolve, reject) => {
+        app.server.once('error', reject);
+        app.server.listen(0, '127.0.0.1', resolve);
+      });
+      const port = app.server.address().port;
+      const endpoint = `http://127.0.0.1:${port}`;
+      const origin = `http://[::1]:${port}`;
+      const headers = { Host: `[::1]:${port}`, Origin: origin };
+      const health = await fetchLocal(`${endpoint}/api/health`, { headers });
+      assert.strictEqual(health.status, 200, await health.text());
+      assert.strictEqual(app.url, origin);
+      assert.strictEqual(new URL(app.url).hostname, '[::1]');
+      const snapshot = await fetchLocal(`${endpoint}/api/snapshot?query=ipv6`, { headers }).then(response => response.json());
+      assert.strictEqual(snapshot.knowledge.query, 'ipv6');
+      const denied = await fetchLocal(`${endpoint}/api/health`, { headers: { ...headers, Origin: 'http://untrusted.example' } });
+      assert.strictEqual(denied.status, 403, 'Origin enforcement must remain active');
+    } finally {
+      if (app && app.server.listening) await app.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  })) passed++;
+  else failed++;
+
   if (
     await test('parses CLI arguments for local-only serving', async () => {
       const parsed = parseArgs([

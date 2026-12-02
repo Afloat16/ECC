@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const { isIP } = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -151,6 +152,7 @@ function runAction(action, options = {}) {
 function createControlPaneServer(options = {}) {
   const repoRoot = path.resolve(options.repoRoot || path.join(__dirname, '..', '..', '..'));
   const host = options.host || '127.0.0.1';
+  const urlHost = isIP(host) === 6 ? `[${host}]` : host;
   const port = options.port === null || options.port === undefined ? 8765 : options.port;
   const allowActions = options.allowActions !== false;
   const resolvedConfig = resolveControlPaneConfig({
@@ -192,7 +194,7 @@ function createControlPaneServer(options = {}) {
         return;
       }
 
-      const requestUrl = new URL(req.url, `http://${host}:${port || 0}`);
+      const requestUrl = new URL(req.url, `http://${urlHost}:${port || 0}`);
 
       if (req.method === 'GET' && requestUrl.pathname === '/') {
         sendText(res, 200, renderControlPaneHtml(), 'text/html; charset=utf-8');
@@ -365,7 +367,7 @@ function createControlPaneServer(options = {}) {
     get url() {
       const address = server.address();
       const actualPort = address && typeof address === 'object' ? address.port : port;
-      return `http://${host}:${actualPort}`;
+      return `http://${urlHost}:${actualPort}`;
     },
     server,
     config: resolvedConfig,
