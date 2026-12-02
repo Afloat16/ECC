@@ -15,16 +15,17 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 from pathlib import Path
-from typing import Iterable, Sequence
+from uuid import NAMESPACE_URL, uuid5
 from xml.dom import minidom
 
 from .timeline import (
+    fps_fraction,
     frame_duration,
     frames_to_rational,
     frames_to_timecode,
-    fps_fraction,
     seconds_to_frames,
 )
 
@@ -73,10 +74,7 @@ def normalise_clips(clips: Iterable[dict], fps: float | Fraction) -> list[dict]:
 
 
 def _file_uri(path: str) -> str:
-    p = Path(path)
-    if not p.is_absolute():
-        p = Path.cwd() / p
-    return Path(str(p)).absolute().as_uri()
+    return Path(path).resolve().as_uri()
 
 
 def _format_name(width: int, height: int, fps: float | Fraction) -> str:
@@ -130,6 +128,7 @@ def build_fcpxml(
 
     for i, c in enumerate(items):
         asset_id = f"r{i + 1}"
+        source_uri = _file_uri(c["path"])
         c["asset_id"] = asset_id
         asset = ET.SubElement(
             resources,
@@ -137,8 +136,8 @@ def build_fcpxml(
             {
                 "id": asset_id,
                 "name": c["name"],
-                # Stable uid so re-imports relink instead of duplicating media.
-                "uid": f"{title}-{i:04d}",
+                # Asset identity follows the source, not the project or slot.
+                "uid": str(uuid5(NAMESPACE_URL, source_uri)),
                 "start": "0s",
                 "duration": frames_to_rational(c["frames"], fps),
                 "hasVideo": "1",
@@ -149,7 +148,7 @@ def build_fcpxml(
         ET.SubElement(
             asset,
             "media-rep",
-            {"kind": "original-media", "src": _file_uri(c["path"])},
+            {"kind": "original-media", "src": source_uri},
         )
 
     library = ET.SubElement(fcpxml, "library")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+import uuid
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
@@ -75,6 +76,37 @@ class EDLTests(unittest.TestCase):
 
 
 class FCPXMLTests(unittest.TestCase):
+    def test_asset_uid_changes_when_a_different_source_occupies_the_same_slot(self):
+        first = ET.fromstring(export.build_fcpxml([CLIPS[0]], title="edit"))
+        second = ET.fromstring(export.build_fcpxml([CLIPS[1]], title="edit"))
+        first_uid = first.find("./resources/asset").get("uid")
+        second_uid = second.find("./resources/asset").get("uid")
+        self.assertNotEqual(first_uid, second_uid)
+        self.assertEqual(str(uuid.UUID(first_uid)), first_uid)
+
+    def test_asset_uids_survive_reordering_and_project_renaming(self):
+        def identities(clips, title):
+            root = ET.fromstring(export.build_fcpxml(clips, title=title))
+            return {
+                asset.find("media-rep").get("src"): asset.get("uid")
+                for asset in root.findall("./resources/asset")
+            }
+
+        self.assertEqual(identities(CLIPS, "first"), identities(list(reversed(CLIPS)), "second"))
+
+    def test_asset_identity_normalizes_equivalent_relative_source_paths(self):
+        source = Path.cwd() / "media" / "clip with spaces.mov"
+        clips = [
+            {"path": "media/../media/clip with spaces.mov", "duration": 1},
+            {"path": str(source), "duration": 2},
+        ]
+        root = ET.fromstring(export.build_fcpxml(clips))
+        assets = root.findall("./resources/asset")
+        self.assertEqual(assets[0].get("uid"), assets[1].get("uid"))
+        for asset in assets:
+            self.assertEqual(asset.find("media-rep").get("src"), source.resolve().as_uri())
+        self.assertEqual(len({asset.get("id") for asset in assets}), 2)
+
     def test_build_fcpxml_structure(self):
         text = export.build_fcpxml(CLIPS, fps=24.0, title="tf-test")
         root = ET.fromstring(text)
