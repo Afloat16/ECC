@@ -89,6 +89,25 @@ if (test('returns original input when no file_path', () => {
 console.log('\npost-edit-accumulator: file accumulation');
 console.log('=========================================\n');
 
+if (test('accumulation preserves embedded newlines and leading whitespace in paths', () => {
+  cleanAccumFile();
+  const paths = ['/tmp/first.ts\nsecond.ts', '/tmp/carriage\rreturn.js', '  leading/file.ts', '\tleading-tab.ts'];
+  try {
+    for (const file_path of paths) accumulator.run(JSON.stringify({ tool_input: { file_path } }));
+    const raw = fs.readFileSync(getAccumFile(), 'utf8');
+    assert.deepStrictEqual(parseAccumulator(raw), paths);
+    assert.strictEqual(raw.split('\n').filter(Boolean).length, paths.length);
+  } finally {
+    cleanAccumFile();
+  }
+})) passed++; else failed++;
+
+if (test('accumulator parsing supports mixed legacy paths and escaped path records', () => {
+  const special = '  source/line\nbreak.ts';
+  const raw = `/legacy/file.ts\n${JSON.stringify(special)}\n/legacy/file.ts\n"literal/path.ts\n`;
+  assert.deepStrictEqual(parseAccumulator(raw), ['/legacy/file.ts', special, '"literal/path.ts']);
+})) passed++; else failed++;
+
 if (test('creates accumulator file for a .ts file', () => {
   cleanAccumFile();
   const input = JSON.stringify({ tool_input: { file_path: '/tmp/foo.ts' } });

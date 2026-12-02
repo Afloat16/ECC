@@ -51,7 +51,17 @@ const UNSAFE_PATH_CHARS = /[&|<>^%!\s()]/;
 
 /** Parse the accumulator text into a deduplicated array of file paths. */
 function parseAccumulator(raw) {
-  return [...new Set(raw.split('\n').map(l => l.trim()).filter(Boolean))];
+  const paths = raw.split('\n').map(line => {
+    const value = line.trim();
+    if (!value.startsWith('"')) return value;
+    try {
+      const decoded = JSON.parse(value);
+      return typeof decoded === 'string' ? decoded : value;
+    } catch {
+      return value; // Legacy paths can contain literal quote characters.
+    }
+  });
+  return [...new Set(paths.filter(Boolean))];
 }
 
 /**

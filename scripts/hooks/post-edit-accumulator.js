@@ -4,8 +4,8 @@
  *
  * Cross-platform (Windows, macOS, Linux)
  *
- * Records each edited JS/TS path to a session-scoped temp file (one path per
- * line). stop-format-typecheck.js reads this list at Stop time and runs format
+ * Records each edited JS/TS path to a session-scoped temp file (one record per
+ * line, JSON-escaped when needed). stop-format-typecheck.js reads this list at Stop time and runs format
  * + typecheck once across all edited files, eliminating per-edit latency.
  *
  * appendFileSync is used so concurrent hook processes write atomically
@@ -40,7 +40,9 @@ const JS_TS_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 
 function appendPath(filePath, sessionId) {
   if (filePath && JS_TS_EXT.test(filePath)) {
-    fs.appendFileSync(getAccumFile(sessionId), filePath + '\n', 'utf8');
+    const record = /[\r\n]/.test(filePath) || filePath.trim() !== filePath
+      ? JSON.stringify(filePath) : filePath;
+    fs.appendFileSync(getAccumFile(sessionId), record + '\n', 'utf8');
   }
 }
 
