@@ -447,6 +447,32 @@ async function runTests() {
   else failed++;
 
   if (
+    await test('keeps claimed and held work out of the READY Kanban lane', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-control-pane-legacy-status-'));
+      const dbPath = path.join(tempDir, 'ecc2.db');
+      const stateDbPath = path.join(tempDir, 'state.db');
+      try {
+        await writeSampleEcc2Database(dbPath);
+        await writeSampleWorkItemsDatabase(stateDbPath);
+        await mutateSqlDatabase(stateDbPath, db => {
+          db.run("UPDATE work_items SET status = ' CLAIMED ' WHERE id = 'agent-card-001'");
+          db.run("UPDATE work_items SET status = ' Hold ' WHERE id = 'agent-card-003'");
+        });
+        const snapshot = await buildControlPaneSnapshot({ dbPath, stateDbPath, config: {} });
+        const byId = id => snapshot.workItems.items.find(item => item.id === id);
+        assert.strictEqual(byId('agent-card-001').kanbanState, 'running');
+        assert.strictEqual(byId('agent-card-003').kanbanState, 'blocked');
+        assert.deepStrictEqual(snapshot.workItems.kanban, { ready: 1, running: 1, blocked: 1, done: 1 });
+        assert.strictEqual(snapshot.workItems.blockedCount, 1);
+        assert.strictEqual(snapshot.workItems.openCount, 3);
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    })
+  ) passed++;
+  else failed++;
+
+  if (
     await test('treats an unreadable optional state-store database as empty work items', async () => {
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-control-pane-corrupt-work-items-'));
       const dbPath = path.join(tempDir, 'ecc2.db');

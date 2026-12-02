@@ -432,8 +432,8 @@ function normalizeWorkItemStatus(status) {
     .trim()
     .toLowerCase();
   if (['done', 'closed', 'resolved', 'merged', 'cancelled'].includes(normalized)) return 'done';
-  if (['blocked', 'needs-review', 'failed', 'stalled'].includes(normalized)) return 'blocked';
-  if (['running', 'in-progress', 'active', 'working'].includes(normalized)) return 'running';
+  if (['blocked', 'needs-review', 'failed', 'stalled', 'hold'].includes(normalized)) return 'blocked';
+  if (['running', 'in-progress', 'active', 'working', 'claimed'].includes(normalized)) return 'running';
   return 'ready';
 }
 
