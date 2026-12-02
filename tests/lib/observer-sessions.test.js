@@ -9,6 +9,7 @@ const {
   getAliasContexts,
   normalizeRemoteUrl,
   resolveProjectContext,
+  stopObserverForContext,
 } = require('../../scripts/lib/observer-sessions');
 
 let passed = 0;
@@ -68,6 +69,42 @@ function initRepo(repoDir, remoteUrl) {
 }
 
 console.log('\n=== observer-sessions tests ===\n');
+
+test('observer shutdown rejects numeric zero and init even with leading zeros', () => {
+  const root = createTempDir();
+  const originalKill = process.kill;
+  const calls = [];
+  process.kill = (...args) => { calls.push(args); return true; };
+  try {
+    for (const value of ['0', '00', '000', '1', '01', '0001', '-1', '2147483648', '9007199254740992']) {
+      fs.writeFileSync(path.join(root, '.observer.pid'), value);
+      assert.strictEqual(stopObserverForContext({ projectDir: root }), false, value);
+      assert.strictEqual(calls.length, 0, 'invalid PIDs must never reach process.kill');
+      assert.strictEqual(fs.existsSync(path.join(root, '.observer.pid')), false);
+    }
+  } finally {
+    process.kill = originalKill;
+    cleanup(root);
+  }
+});
+
+test('observer shutdown normalizes a valid padded PID before probing and terminating', () => {
+  const root = createTempDir();
+  const originalKill = process.kill;
+  const calls = [];
+  process.kill = (...args) => { calls.push(args); return true; };
+  try {
+    fs.writeFileSync(path.join(root, '.observer.pid'), '001234');
+    fs.writeFileSync(path.join(root, '.observer-signal-counter'), '5');
+    assert.strictEqual(stopObserverForContext({ projectDir: root }), true);
+    assert.deepStrictEqual(calls, [[1234, 0], [1234, 'SIGTERM']]);
+    assert.strictEqual(fs.existsSync(path.join(root, '.observer.pid')), false);
+    assert.strictEqual(fs.existsSync(path.join(root, '.observer-signal-counter')), false);
+  } finally {
+    process.kill = originalKill;
+    cleanup(root);
+  }
+});
 
 test('getHomunculusDir prefers absolute CLV2_HOMUNCULUS_DIR', () => {
   const root = createTempDir();

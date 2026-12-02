@@ -262,21 +262,24 @@ function stopObserverForContext(context) {
   const pidFile = getObserverPidFile(context);
   if (!fs.existsSync(pidFile)) return false;
 
-  const pid = (fs.readFileSync(pidFile, 'utf8') || '').trim();
-  if (!/^[0-9]+$/.test(pid) || pid === '0' || pid === '1') {
+  const rawPid = (fs.readFileSync(pidFile, 'utf8') || '').trim();
+  const pid = Number(rawPid);
+  // Validate the numeric target, not its spelling: padded zero addresses the
+  // current process group and padded one still addresses the init process.
+  if (!/^[0-9]+$/.test(rawPid) || !Number.isSafeInteger(pid) || pid <= 1 || pid > 0x7fffffff) {
     fs.rmSync(pidFile, { force: true });
     return false;
   }
 
   try {
-    process.kill(Number(pid), 0);
+    process.kill(pid, 0);
   } catch {
     fs.rmSync(pidFile, { force: true });
     return false;
   }
 
   try {
-    process.kill(Number(pid), 'SIGTERM');
+    process.kill(pid, 'SIGTERM');
   } catch {
     return false;
   }
