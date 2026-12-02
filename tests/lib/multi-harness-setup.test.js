@@ -569,6 +569,52 @@ function writeManagedState(plan, overrides = {}) {
     }
   });
 
+  for (const kind of ['copy-file', 'merge-json']) {
+    await test(`refuses a managed ${kind} edited after the latest preflight`, async () => {
+      const root = tempDir('ecc-guided-managed-edit-');
+      const projection = require('../../scripts/lib/install-state-store-sync');
+      const originalProjection = projection.projectCanonicalInstallState;
+      projection.projectCanonicalInstallState = async () => ({ status: 'projected' });
+      try {
+        const source = path.join(root, 'source.md');
+        const destination = path.join(root, '.kimi-code', kind === 'merge-json' ? 'config.json' : 'rule.md');
+        const original = kind === 'merge-json' ? '{"setting":"old"}\n' : 'old managed content\n';
+        const changed = kind === 'merge-json' ? '{"setting":"user"}\n' : 'new user content\n';
+        writeFile(source, 'new managed content\n');
+        writeFile(destination, original);
+        const operation = stateOperation(destination, {
+          kind,
+          ...(kind === 'merge-json'
+            ? { mergePayload: { setting: 'managed' }, strategy: 'merge-json' }
+            : { sourcePath: source }),
+        });
+        const plan = managedPlan(root, [operation]);
+        writeManagedState(plan, {
+          operations: [{ ...stateOperationFrom(operation), contentSha256: sha256(original) }],
+        });
+        const receiptBefore = fs.readFileSync(plan.installStatePath);
+        const result = await applyMultiHarnessPlan({
+          harnesses: [{ id: 'kimi', preview: preflightManagedPlan(plan) }],
+          request: { harnesses: ['kimi'] },
+        }, {
+          preflightManaged(candidatePlan) {
+            const latestPreview = preflightManagedPlan(candidatePlan);
+            writeFile(destination, changed);
+            return latestPreview;
+          },
+        });
+        assert.strictEqual(fs.readFileSync(destination, 'utf8'), changed);
+        assert.strictEqual(result.status, 'failed');
+        assert.match(result.failure.message, /destination changed after Kimi preflight/i);
+        assert.deepStrictEqual(result.retryHarnesses, ['kimi']);
+        assert.deepStrictEqual(fs.readFileSync(plan.installStatePath), receiptBefore);
+      } finally {
+        projection.projectCanonicalInstallState = originalProjection;
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
   await test('preserves an initially identical user file without shifting later write checks', async () => {
     const root = tempDir('ecc-guided-identical-preserved-');
     const projection = require('../../scripts/lib/install-state-store-sync');

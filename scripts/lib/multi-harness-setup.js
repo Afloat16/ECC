@@ -104,13 +104,16 @@ function readRegularFileSnapshot(filePath) {
   }
 }
 
-function fingerprintFile(filePath) {
-  const snapshot = readRegularFileSnapshot(filePath);
+function fingerprintSnapshot(snapshot) {
   if (!snapshot) return { exists: false, sha256: null };
   return {
     exists: true,
     sha256: crypto.createHash('sha256').update(snapshot.content).digest('hex'),
   };
+}
+
+function fingerprintFile(filePath) {
+  return fingerprintSnapshot(readRegularFileSnapshot(filePath));
 }
 
 function fingerprintInstallStateValue(state) {
@@ -270,9 +273,10 @@ function findJsonConflicts(current, patch, prefix = '') {
   });
 }
 
-function classifyManagedOperation(operation, ownedDestinations) {
+function classifyManagedOperation(
+  operation, ownedDestinations, destination = readRegularFileSnapshot(operation.destinationPath)
+) {
   const destinationPath = operation.destinationPath;
-  const destination = readRegularFileSnapshot(destinationPath);
   if (!destination) return 'create';
   const canonicalDestination = canonicalPath(destinationPath);
   if (operation.kind === 'merge-json') {
@@ -354,10 +358,12 @@ function preflightManagedPlan(plan, dependencies = {}) {
   const ownership = readOwnedDestinations(plan, dependencies);
   const operations = plan.operations.map(operation => {
     assertSafeInstallOperation(plan, operation);
+    const snapshot = readRegularFileSnapshot(operation.destinationPath);
     return {
       destinationPath: operation.destinationPath,
       kind: operation.kind,
-      classification: classifyManagedOperation(operation, ownership.destinations),
+      classification: classifyManagedOperation(operation, ownership.destinations, snapshot),
+      fingerprint: fingerprintSnapshot(snapshot),
     };
   });
   assertManagedDestinationsWritable(plan, dependencies);
@@ -393,7 +399,9 @@ async function applyPreflightedManagedPlan(entry) {
   const assertOperationUnchanged = operation => {
     const destination = canonicalPath(operation.destinationPath);
     const expected = expectedOperations.get(operation);
-    const currentClassification = classifyManagedOperation(operation, ownedDestinations);
+    const snapshot = readRegularFileSnapshot(operation.destinationPath);
+    const currentClassification = classifyManagedOperation(operation, ownedDestinations, snapshot);
+    const currentFingerprint = fingerprintSnapshot(snapshot);
     const expectedClassification = operation.kind === 'merge-json'
       && writtenDestinations.has(destination)
       ? 'managed-json-update'
@@ -403,6 +411,11 @@ async function applyPreflightedManagedPlan(entry) {
       || expected.kind !== operation.kind
       || canonicalPath(expected.destinationPath) !== destination
       || expectedClassification !== currentClassification
+      || (!writtenDestinations.has(destination) && (
+        !expected.fingerprint
+        || expected.fingerprint.exists !== currentFingerprint.exists
+        || expected.fingerprint.sha256 !== currentFingerprint.sha256
+      ))
     ) {
       throw new Error(
         `Refusing to write ${operation.destinationPath}: destination changed after Kimi preflight.`
