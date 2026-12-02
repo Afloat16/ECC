@@ -140,6 +140,10 @@ function inventory(root) {
     } finally { handle.closeSync(); }
   }
   visit('', 0);
+  // Directory iteration order is not part of a tree's identity. Recovery
+  // compares independently enumerated snapshots before deleting staging.
+  files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  directories.sort();
   return { files, directories };
 }
 

@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { withFixture, write } = require('./helpers/context-fixture');
 
 const store = () => require('../../scripts/lib/context-profile-store');
+const storage = require('../../scripts/lib/context-profile-store-fs');
 
 test('managed path decomposition preserves Windows drive and UNC roots', () => {
   const { pathSegments } = require('../../scripts/lib/context-profile-store-fs');
@@ -22,6 +23,49 @@ function fixture(run) {
     finally { fs.rmSync(parent, { recursive: true, force: true }); }
   });
 }
+
+test('canonical inventories retain directory, depth, and aggregate byte limits', () => fixture((_options, parent) => {
+  const file = path.join(parent, 'not-a-directory');
+  fs.writeFileSync(file, 'user data');
+  assert.throws(() => storage.inventory(file), /not a directory/);
+  const deep = path.join(parent, 'deep');
+  let nested = deep;
+  for (let i = 0; i < 42; i++) nested = path.join(nested, 'd');
+  fs.mkdirSync(nested, { recursive: true });
+  assert.throws(() => storage.inventory(deep), /depth limit/);
+  const wide = path.join(parent, 'large');
+  fs.mkdirSync(wide);
+  for (const name of ['a', 'b']) {
+    const fd = fs.openSync(path.join(wide, name), 'wx');
+    try { fs.ftruncateSync(fd, 9 * 1024 * 1024); } finally { fs.closeSync(fd); }
+  }
+  assert.throws(() => storage.inventory(wide), /byte limit/);
+}));
+
+test('cleanup still preserves a changed inventory or file content', context => fixture((_options, parent) => {
+  const root = path.join(parent, 'staging');
+  fs.mkdirSync(root);
+  const file = path.join(root, 'payload');
+  fs.writeFileSync(file, 'original');
+  const expected = storage.inventory(root);
+  const extra = path.join(root, 'extra');
+  fs.writeFileSync(extra, 'user entry');
+  assert.throws(() => storage.removeTree(root, expected), /tree changed/);
+  assert.equal(fs.readFileSync(extra, 'utf8'), 'user entry');
+  fs.unlinkSync(extra);
+  const originalOpen = fs.opendirSync;
+  context.mock.method(fs, 'opendirSync', (directory, ...args) => {
+    const handle = originalOpen(directory, ...args);
+    return {
+      readSync: () => handle.readSync(),
+      closeSync: () => { handle.closeSync(); fs.writeFileSync(file, 'modified'); },
+    };
+  });
+  try {
+    assert.throws(() => storage.removeTree(root, expected), /file changed/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'modified');
+  } finally { context.mock.restoreAll(); }
+}));
 
 test('preview is deterministic and does not create a state root', () => fixture(options => {
   const first = store().previewStore(options);
@@ -158,6 +202,34 @@ test('changed interrupted generation fails recovery and preserves user bytes', (
     }
   } }));
   assert.throws(() => store().recoverStore({ stateRoot: options.stateRoot }), /changed|digest|integrity/i);
+}));
+
+test('recovery accepts unchanged staging contents in a different directory enumeration order', context => fixture(options => {
+  write(options.repoRoot, 'skills/ecc-guide/a-extra.txt', 'a');
+  write(options.repoRoot, 'skills/ecc-guide/z-extra.txt', 'z');
+  let written = 0;
+  assert.throws(() => store().applyStore({ ...options, onCheckpoint(name) {
+    if (name === 'file-written' && ++written === 4) throw new Error('interrupted materialization');
+  } }), /interrupted materialization/);
+  const originalOpen = fs.opendirSync;
+  const reads = new Map();
+  context.mock.method(fs, 'opendirSync', (directory, ...args) => {
+    const handle = originalOpen(directory, ...args);
+    const entries = [];
+    for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) entries.push(entry);
+    const count = (reads.get(directory) || 0) + 1;
+    reads.set(directory, count);
+    if (count % 2 === 0) entries.reverse();
+    return { readSync: () => entries.shift() || null, closeSync: () => handle.closeSync() };
+  });
+  try {
+    const recovered = store().recoverStore({ stateRoot: options.stateRoot });
+    assert.equal(recovered.recoveryRequired, false);
+    assert.equal(recovered.revision, 0);
+    assert.ok([...reads.values()].some(count => count >= 2), 'Recovery must compare independently enumerated snapshots');
+    assert.deepEqual(fs.readdirSync(path.join(options.stateRoot, 'generations')), []);
+    assert.equal(store().applyStore(options).revision, 1, 'A clean retry must remain possible');
+  } finally { context.mock.restoreAll(); }
 }));
 
 test('receipt-bound selectors and mode survive status and rollback', () => fixture(options => {
