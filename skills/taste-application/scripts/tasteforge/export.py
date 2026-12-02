@@ -15,16 +15,16 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 from pathlib import Path
-from typing import Iterable, Sequence
 from xml.dom import minidom
 
 from .timeline import (
+    fps_fraction,
     frame_duration,
     frames_to_rational,
     frames_to_timecode,
-    fps_fraction,
     seconds_to_frames,
 )
 
@@ -260,27 +260,31 @@ def parse_edl(text: str, fps: float = 24.0) -> list[dict]:
     """Parse a CMX3600 EDL back into structured events (round-trip check)."""
     drop = "FCM: DROP FRAME" in text
     events: list[dict] = []
+    current_event: dict | None = None
     for line in text.splitlines():
         m = _EVENT_RE.match(line)
         if not m:
+            # An unsupported event starts a new comment block too: its clip
+            # name must never be attached to the preceding video cut.
+            if re.match(r"^\d+\s+", line):
+                current_event = None
+            name = re.match(r"^\* FROM CLIP NAME: (.+)$", line)
+            if name and current_event is not None:
+                current_event["name"] = name.group(1)
             continue
         number = int(m.group(1))
         rec_in = _tc_to_frames(m.group(5), fps, drop)
         rec_out = _tc_to_frames(m.group(6), fps, drop)
-        events.append(
-            {
-                "number": number,
-                "reel": m.group(2),
-                "src_in": _tc_to_frames(m.group(3), fps, drop),
-                "src_out": _tc_to_frames(m.group(4), fps, drop),
-                "record_in": rec_in,
-                "record_out": rec_out,
-                "duration_frames": rec_out - rec_in,
-            }
-        )
-    names = re.findall(r"^\* FROM CLIP NAME: (.+)$", text, re.MULTILINE)
-    for event, name in zip(events, names):
-        event["name"] = name
+        current_event = {
+            "number": number,
+            "reel": m.group(2),
+            "src_in": _tc_to_frames(m.group(3), fps, drop),
+            "src_out": _tc_to_frames(m.group(4), fps, drop),
+            "record_in": rec_in,
+            "record_out": rec_out,
+            "duration_frames": rec_out - rec_in,
+        }
+        events.append(current_event)
     return events
 
 

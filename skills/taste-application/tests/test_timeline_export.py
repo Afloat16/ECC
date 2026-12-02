@@ -73,6 +73,29 @@ class EDLTests(unittest.TestCase):
         text = export.build_edl(CLIPS, fps=29.97, title="ntsc")
         self.assertIn("FCM: DROP FRAME", text)
 
+    def test_missing_clip_name_does_not_shift_later_event_names(self):
+        for omitted in (0, 1):
+            with self.subTest(omitted=omitted):
+                names = ["a.mov", "b.mov", "c.mov"]
+                text = export.build_edl(CLIPS).replace(f"* FROM CLIP NAME: {names[omitted]}\n", "")
+                events = export.parse_edl(text)
+                self.assertEqual([event.get("name") for event in events], [
+                    None if i == omitted else name for i, name in enumerate(names)
+                ])
+                self.assertEqual([event["duration_frames"] for event in events], [36, 54, 18])
+
+    def test_clip_name_before_first_event_is_not_assigned_to_a_later_event(self):
+        text = "* FROM CLIP NAME: orphan.mov\n" + export.build_edl(CLIPS)
+        self.assertEqual([event["name"] for event in export.parse_edl(text)], ["a.mov", "b.mov", "c.mov"])
+
+    def test_clip_name_from_an_unsupported_event_does_not_rename_a_video_event(self):
+        audio_event = "010 AX A C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00"
+        text = export.build_edl(CLIPS).replace(
+            "* FROM CLIP NAME: a.mov",
+            f"* FROM CLIP NAME: a.mov\n{audio_event}\n* FROM CLIP NAME: audio.wav",
+        )
+        self.assertEqual([event["name"] for event in export.parse_edl(text)], ["a.mov", "b.mov", "c.mov"])
+
 
 class FCPXMLTests(unittest.TestCase):
     def test_build_fcpxml_structure(self):
