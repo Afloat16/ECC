@@ -318,6 +318,9 @@ function closeStaleGithubItems(store, repo, activeIds, options = {}) {
     if (normalizeGithubRepo(item.metadata.repo) !== normalizeGithubRepo(repo) || activeIds.has(item.id)) {
       continue;
     }
+    if (options.incompleteSources.has(item.source)) {
+      continue;
+    }
     if (item.status === 'closed' || item.status === 'done') {
       continue;
     }
@@ -355,6 +358,11 @@ function syncGithubWorkItems(store, options) {
   const limit = normalizeLimit(options.limit);
   const prs = runGhJson(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', 'number,title,author,url,updatedAt,mergeStateStatus,isDraft,headRefName']);
   const issues = runGhJson(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', 'number,title,author,url,updatedAt,labels']);
+  // A full page cannot prove that an omitted item has closed upstream.
+  const incompleteSources = new Set([
+    ...(prs.length >= limit ? ['github-pr'] : []),
+    ...(issues.length >= limit ? ['github-issue'] : [])
+  ]);
 
   // Fetch before taking the store lock, then reconcile against one current snapshot.
   return store._database.transaction(() => {
@@ -374,12 +382,15 @@ function syncGithubWorkItems(store, options) {
       items.push(refreshGithubWorkItem(store, payload, syncedAt));
     }
 
-    const closedItems = closeStaleGithubItems(store, repo, activeIds, { limit: Math.max(limit * 4, 1000) });
+    const closedItems = closeStaleGithubItems(store, repo, activeIds, {
+      limit: Math.max(limit * 4, 1000), incompleteSources
+    });
     return {
       repo,
       syncedAt,
       prCount: prs.length,
       issueCount: issues.length,
+      incompleteSources: [...incompleteSources],
       closedCount: closedItems.length,
       items,
       closedItems

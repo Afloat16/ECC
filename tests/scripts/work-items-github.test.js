@@ -51,6 +51,27 @@ async function test(name, fn) {
 }
 
 async function run() {
+  for (const type of ['pr', 'issue']) {
+    await test(`${type}: a limited source listing does not close omitted open imports`, ({ store, source, sync }) => {
+      sync();
+      const omitted = importedId(type);
+      const completeType = type === 'pr' ? 'issue' : 'pr';
+      source[type] = [{ ...source[type][0], number: 100 }];
+      source[completeType] = [];
+      const partial = sync({ limit: 1 });
+      assert.strictEqual(store.getWorkItemById(omitted).status, 'needs-review');
+      assert.strictEqual(store.getWorkItemById(importedId(completeType)).status, 'closed');
+      assert.strictEqual(partial.closedCount, 1);
+      assert.deepStrictEqual(partial.incompleteSources, [type === 'pr' ? 'github-pr' : 'github-issue']);
+
+      source[type] = [];
+      const complete = sync({ limit: 1 });
+      assert.strictEqual(store.getWorkItemById(omitted).status, 'closed');
+      assert.strictEqual(complete.closedCount, 2);
+      assert.deepStrictEqual(complete.incompleteSources, []);
+    });
+  }
+
   await test('a newly imported issue can be admitted and claimed without losing ownership on resync', ({ store, sync }) => {
     sync();
     const id = importedId('issue');
