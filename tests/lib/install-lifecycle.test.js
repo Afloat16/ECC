@@ -3006,6 +3006,37 @@ function runTests() {
     }
   })) passed++; else failed++;
 
+  if (test('uninstall errors report files removed before a later operation failed', () => {
+    const root = createTempDir('uninstall-progress-');
+    const originalRename = fs.renameSync;
+    try {
+      const targetRoot = path.join(root, '.cursor');
+      fs.mkdirSync(targetRoot, { recursive: true });
+      const first = path.join(targetRoot, 'first.txt');
+      const second = path.join(targetRoot, 'second.txt');
+      fs.writeFileSync(first, 'first');
+      fs.writeFileSync(second, 'second');
+      const { installStatePath } = writeCursorState(root, {
+        operations: [managedOperation('copy-file', first), managedOperation('copy-file', second)],
+      });
+      fs.renameSync = (from, to, ...args) => {
+        if (from === second) throw Object.assign(new Error('injected removal failure'), { code: 'EACCES' });
+        return originalRename(from, to, ...args);
+      };
+      const result = uninstallInstalledStates({ homeDir: root, projectRoot: root, targets: ['cursor'] });
+      assert.strictEqual(result.summary.errorCount, 1);
+      assert.strictEqual(fs.existsSync(first), false);
+      assert.strictEqual(fs.readFileSync(second, 'utf8'), 'second');
+      assert.ok(fs.existsSync(installStatePath));
+      assert.deepStrictEqual(result.results[0].removedPaths, [first]);
+      assert.ok(!result.results[0].plannedRemovals.includes(first));
+      assert.ok(result.results[0].plannedRemovals.includes(second));
+    } finally {
+      fs.renameSync = originalRename;
+      cleanup(root);
+    }
+  })) passed++; else failed++;
+
   if (test('uninstall restores JSON merged files from recorded previous content', () => {
     const homeDir = createTempDir('install-lifecycle-home-');
     const projectRoot = createTempDir('install-lifecycle-project-');

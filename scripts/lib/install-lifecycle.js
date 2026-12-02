@@ -2015,11 +2015,11 @@ function uninstallInstalledStates(options = {}) {
       };
     }
 
+    const removedPaths = [];
+    const cleanupTargets = [];
+    const retainedPaths = [];
     let releaseSettingsLock = null;
     try {
-      const removedPaths = [];
-      const cleanupTargets = [];
-      const retainedPaths = [];
       const operations = getManagedOperations(state);
       if (operations.some(operation => operation.kind === 'update-claude-settings')) {
         releaseSettingsLock = acquireSettingsLock(
@@ -2086,8 +2086,9 @@ function uninstallInstalledStates(options = {}) {
         adapter: record.adapter,
         status: 'error',
         installStatePath: record.installStatePath,
-        removedPaths: [],
-        plannedRemovals,
+        removedPaths: [...removedPaths],
+        retainedPaths: [...new Set(retainedPaths)].sort(),
+        plannedRemovals: plannedRemovals.filter(filePath => !removedPaths.includes(filePath)),
         error: error.message
       };
     } finally {
