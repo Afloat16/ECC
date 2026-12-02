@@ -228,6 +228,32 @@ async function runTests() {
   let failed = 0;
 
   const snapshot = await isolatedSnapshot();
+  if (await test('Claim is offered only for unassigned explicitly READY work', async () => {
+    for (const [status, assigneeKind, allowActions, claimable] of [
+      ['open', 'unassigned', true, true], ['ready', 'unassigned', true, true],
+      [' READY ', 'unassigned', true, true], ['needs-review', 'unassigned', true, false],
+      ['blocked', 'unassigned', true, false], ['hold', 'unassigned', true, false],
+      ['running', 'unassigned', true, false], ['claimed', 'unassigned', true, false],
+      ['done', 'unassigned', true, false], ['closed', 'unassigned', true, false],
+      ['unknown', 'unassigned', true, false], [undefined, 'unassigned', true, false],
+      ['ready', 'human', true, false], ['ready', 'agent', true, false],
+      ['ready', 'unassigned', false, false]
+    ]) {
+      const page = openPage({
+        ...snapshot, execution: { allowActions },
+        workItems: { ...snapshot.workItems,
+          items: [{ id: 'claim-test', title: 'Claim test', status, assigneeKind, kanbanState: 'ready' }] }
+      });
+      await settle();
+      const html = page.element('#work-items').innerHTML;
+      assert.strictEqual(html.includes('data-wi-action="claim"'), claimable,
+        `Claim availability for ${status}, ${assigneeKind}, actions=${allowActions}`);
+      assert.strictEqual(html.includes('data-wi-action="move"'), allowActions,
+        'Operators retain explicit lane transitions when mutations are enabled');
+    }
+  })) passed++;
+  else failed++;
+
   // The original ordering cases below explicitly dispatch load(true) where
   // overlap is intentional. Automatic interval coalescing is tested separately.
 

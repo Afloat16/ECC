@@ -549,9 +549,11 @@ function renderControlPaneHtml() {
         const moveButtons = ['ready', 'running', 'blocked', 'done'].map(lane =>
           '<button type="button" data-wi-action="move" data-wi-id="' + idAttr + '" data-wi-lane="' + lane + '">' + escapeHtml(lane) + '</button>'
         ).join('');
+        const canClaim = assigneeKind === 'unassigned'
+          && ['open', 'ready'].includes(String(item.status || '').trim().toLowerCase());
         const controls = allowActions
           ? '<div class="row">'
-            + (assigneeKind === 'unassigned' ? '<button type="button" data-wi-action="claim" data-wi-id="' + idAttr + '">Claim</button>' : '')
+            + (canClaim ? '<button type="button" data-wi-action="claim" data-wi-id="' + idAttr + '">Claim</button>' : '')
             + moveButtons
             + '</div>'
           : '';
