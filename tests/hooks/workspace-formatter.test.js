@@ -9,7 +9,7 @@ const { createRequire } = require('module');
 const { test } = require('node:test');
 const { clearCaches } = require('../../scripts/lib/resolve-formatter');
 
-function loadHook(name, calls) {
+function loadHook(name, calls, cwd = process.cwd()) {
   const filename = path.resolve(__dirname, '../../scripts/hooks', name);
   const nativeRequire = createRequire(filename);
   const record = (bin, args, options) => {
@@ -21,7 +21,7 @@ function loadHook(name, calls) {
     require: id => id === 'child_process'
       ? { execFileSync: record, spawnSync: record }
       : nativeRequire(id),
-    module: mod, exports: mod.exports, process, Buffer,
+    module: mod, exports: mod.exports, process: { ...process, cwd: () => cwd }, Buffer,
     __dirname: path.dirname(filename), __filename: filename,
   }, { filename });
   return mod.exports;
@@ -76,5 +76,27 @@ test('Stop batches files from sibling packages under their shared formatter', ()
     } finally {
       fs.rmSync(accumulator, { force: true });
     }
+  });
+});
+
+test('Stop excludes aliased plugin sources from both formatters and typechecking', () => {
+  withWorkspace(({ root, binary, files }) => {
+    const installed = path.join(root, '.claude', 'plugins', 'installed');
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, 'source.ts'), 'const value=1;');
+    fs.writeFileSync(path.join(installed, 'tsconfig.json'), '{}');
+    const alias = path.join(root, 'plugin-alias');
+    fs.symlinkSync(installed, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const calls = [];
+    const hook = loadHook('stop-format-typecheck.js', calls, root);
+    const sessionId = `plugin-alias-${process.pid}-${Date.now()}`;
+    const accumulator = path.join(os.tmpdir(), `ecc-edited-${sessionId}.txt`);
+    fs.writeFileSync(accumulator, [...files, path.join(alias, 'source.ts')].join('\n') + '\n', { flag: 'wx', mode: 0o600 });
+    try {
+      const input = JSON.stringify({ session_id: sessionId });
+      assert.strictEqual(hook.run(input), input);
+      assert.deepStrictEqual(calls, [{ bin: binary, args: ['--write', ...files], cwd: root }]);
+      assert.strictEqual(fs.readFileSync(path.join(installed, 'source.ts'), 'utf8'), 'const value=1;');
+    } finally { fs.rmSync(accumulator, { force: true }); }
   });
 });

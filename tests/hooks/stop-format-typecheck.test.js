@@ -452,6 +452,26 @@ if (test('resolves traversal before deciding', () => {
   assert.strictEqual(isPluginClonePath(p, FAKE_CWD, FAKE_HOME), true);
 })) passed++; else failed++;
 
+if (test('recognizes plugin files through directory aliases and symlinked install roots', () => {
+  const root = fs.mkdtempSync(path.join(accumulatorTempRoot, 'plugin-links-'));
+  const project = path.join(root, 'project');
+  const home = path.join(root, 'home');
+  const installed = path.join(project, '.claude', 'plugins', 'installed');
+  fs.mkdirSync(installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'source.ts'), 'const value = 1;');
+  const alias = path.join(project, 'plugin-alias');
+  fs.symlinkSync(installed, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.strictEqual(isPluginClonePath(path.join(alias, 'source.ts'), project, home), true);
+
+  const external = path.join(root, 'external-plugins');
+  fs.mkdirSync(external);
+  fs.writeFileSync(path.join(external, 'source.ts'), 'const value = 1;');
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.symlinkSync(external, path.join(home, '.claude', 'plugins'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.strictEqual(isPluginClonePath(path.join(external, 'source.ts'), project, home), true);
+  assert.strictEqual(isPluginClonePath(path.join(root, 'external-plugins-backup', 'source.ts'), project, home), false);
+})) passed++; else failed++;
+
 fs.rmSync(accumulatorTempRoot, { recursive: true, force: true });
 for (const [key, value] of Object.entries(originalTempEnv)) {
   if (value === undefined) delete process.env[key];

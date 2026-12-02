@@ -66,14 +66,25 @@ function parseAccumulator(raw) {
  * Checks both a project-local install root and the user-level one, mirroring
  * the lookup in scripts/harness-audit.js.
  */
+function realPathOrResolved(filePath) {
+  try { return fs.realpathSync(filePath); } catch { return path.resolve(filePath); }
+}
+
+function isInsideDirectory(root, filePath) {
+  const rel = path.relative(root, filePath);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
 function isPluginClonePath(filePath, cwd = process.cwd(), homeDir = os.homedir()) {
   const resolved = path.resolve(filePath);
+  const canonical = realPathOrResolved(resolved);
   const roots = [path.join(cwd, '.claude', 'plugins')];
   if (homeDir) roots.push(path.join(homeDir, '.claude', 'plugins'));
 
   return roots.some(root => {
-    const rel = path.relative(root, resolved);
-    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    // Keep lexical protection, including paths that no longer exist, while
+    // protecting aliases into a clone and installs whose root is a symlink.
+    return isInsideDirectory(root, resolved) || isInsideDirectory(realPathOrResolved(root), canonical);
   });
 }
 
