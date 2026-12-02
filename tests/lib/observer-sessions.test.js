@@ -163,6 +163,29 @@ function resolveIn(storage, repo) {
   }, () => captureStderr(() => resolveProjectContext(repo)));
 }
 
+test('invalid registry roots cannot crash startup or select an unrelated namespace', () => {
+  const root = createTempDir();
+  try {
+    const storage = path.join(root, 'store');
+    const repo = path.join(root, 'repo');
+    initRepo(repo, 'https://github.com/owner/repo.git');
+    fs.mkdirSync(storage, { recursive: true });
+    const registryFile = path.join(storage, 'projects.json');
+    const expectedId = hashId('github.com/owner/repo');
+    const legacy = { id: 'wrong-namespace', root: fs.realpathSync(repo), last_seen: '2026-01-01T00:00:00Z' };
+    for (const value of [null, [legacy], true, 17, 'registry']) {
+      const raw = JSON.stringify(value);
+      fs.writeFileSync(registryFile, raw);
+      const { result } = resolveIn(storage, repo);
+      assert.strictEqual(result.projectId, expectedId);
+      assert.deepStrictEqual(result.aliasProjectIds, []);
+      assert.strictEqual(fs.readFileSync(registryFile, 'utf8'), raw, 'recovery must not rewrite registry data');
+    }
+  } finally {
+    cleanup(root);
+  }
+});
+
 test('resolveProjectContext follows the remote-hash id when a remote was added after the first session', () => {
   const root = createTempDir();
   try {

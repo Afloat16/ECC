@@ -35,7 +35,8 @@ function getProjectRegistryPath() {
 
 function readProjectRegistry() {
   try {
-    return JSON.parse(fs.readFileSync(getProjectRegistryPath(), 'utf8'));
+    const registry = JSON.parse(fs.readFileSync(getProjectRegistryPath(), 'utf8'));
+    return registry && typeof registry === 'object' && !Array.isArray(registry) ? registry : {};
   } catch {
     return {};
   }
