@@ -39,6 +39,7 @@ const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_PENDING_MESSAGES = 64;
 const MAX_PENDING_BYTES = 2 * MAX_MESSAGE_BYTES;
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const MEMORY_ID_PATTERN = '^mem_[a-z0-9][a-z0-9_-]{2,127}$';
 const SLUG_PATTERN = '^[a-z0-9][a-z0-9._-]{0,63}$';
 const SLUG_REGEXP = new RegExp(SLUG_PATTERN);
@@ -530,6 +531,14 @@ function writeMessage(output, message) {
   });
 }
 
+function decodeRequestFrame(line) {
+  try {
+    return UTF8_DECODER.decode(line);
+  } catch {
+    throw new SyntaxError('Invalid UTF-8 in JSON-RPC frame.');
+  }
+}
+
 function runStdioServer({
   input = process.stdin,
   output = process.stdout,
@@ -553,7 +562,7 @@ function runStdioServer({
         await writeMessage(output, frame.response);
       } else {
         try {
-          const message = JSON.parse(frame.line.toString('utf8').replace(/\r$/, ''));
+          const message = JSON.parse(decodeRequestFrame(frame.line).replace(/\r$/, ''));
           await writeMessage(output, await service.handle(message));
         } catch (error) {
           const response = error instanceof SyntaxError

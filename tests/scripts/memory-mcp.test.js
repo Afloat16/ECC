@@ -463,6 +463,66 @@ async function main() {
     }
   });
 
+  await test('rejects invalid UTF-8 before it can initialize the service', async () => {
+    const { runStdioServer } = await import(pathToFileURL(SERVER).href);
+    for (const invalid of [[0xff], [0xc0, 0xaf], [0x80], [0xed, 0xa0, 0x80], [0xe2, 0x82]]) {
+      const input = new PassThrough();
+      const output = new PassThrough();
+      let rawOutput = '';
+      let timeout;
+      const complete = new Promise((resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error('UTF-8 response timeout')), 3000);
+        output.on('data', chunk => {
+          rawOutput += chunk.toString('utf8');
+          if (rawOutput.trim().split('\n').length >= 2) resolve();
+        });
+      });
+      runStdioServer({ input, output, serviceOptions: { harness: 'claude' } });
+      const params = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'valid', version: '1' } };
+      const bad = JSON.stringify({ jsonrpc: '2.0', id: 'bad', method: 'initialize', params }).split('valid');
+      try {
+        input.end(Buffer.concat([Buffer.from(bad[0]), Buffer.from(invalid), Buffer.from(bad[1] + '\n'),
+          Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 'good', method: 'initialize', params }) + '\n')]));
+        await complete;
+        const messages = rawOutput.trim().split('\n').map(line => JSON.parse(line));
+        assert.strictEqual(messages[0].error?.code, -32700);
+        assert.strictEqual(messages[0].id, null);
+        assert.strictEqual(messages[1].id, 'good');
+        assert.ok(messages[1].result, 'the invalid frame must not advance initialization');
+      } finally {
+        clearTimeout(timeout);
+        input.destroy();
+        output.destroy();
+      }
+    }
+  });
+
+  await test('strict transport decoding preserves valid Unicode split across every byte', async () => {
+    const { runStdioServer } = await import(pathToFileURL(SERVER).href);
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let timeout;
+    const reply = new Promise((resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error('Unicode response timeout')), 3000);
+      output.once('data', chunk => resolve(JSON.parse(chunk.toString('utf8'))));
+    });
+    runStdioServer({ input, output, serviceOptions: { harness: 'claude' } });
+    const bytes = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: '你好🌍', method: 'initialize', params: {
+      protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'unicode', version: '1' },
+    } }) + '\n');
+    try {
+      for (const byte of bytes) input.write(Buffer.from([byte]));
+      input.end();
+      const message = await reply;
+      assert.strictEqual(message.id, '你好🌍');
+      assert.ok(message.result);
+    } finally {
+      clearTimeout(timeout);
+      input.destroy();
+      output.destroy();
+    }
+  });
+
   await test('rejects an oversized partial line and recovers at the next message boundary', async () => {
     const {
       MAX_MESSAGE_BYTES,
