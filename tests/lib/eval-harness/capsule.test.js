@@ -25,6 +25,62 @@ function seeded(dir) {
   return c;
 }
 
+test('create refuses an orphaned journal without truncating its evidence', () => {
+  const dir = tempDir('orphaned-journal');
+  try {
+    seeded(dir);
+    const meta = path.join(dir, capsule.META_FILE);
+    const journal = path.join(dir, capsule.JOURNAL_FILE);
+    const original = fs.readFileSync(journal);
+    fs.unlinkSync(meta);
+    assert.throws(() => capsule.Capsule.create(dir), error => error.code === 'capsule.exists');
+    assert.deepStrictEqual(fs.readFileSync(journal), original);
+    assert.strictEqual(fs.existsSync(meta), false, 'Refusal must not attach a new identity to the old journal');
+  } finally { cleanup(dir); }
+});
+
+test('concurrent create preserves the winning capsule and its first entry', () => {
+  const dir = tempDir('create-race');
+  const meta = path.join(dir, capsule.META_FILE);
+  const write = fs.writeFileSync;
+  let interleaved = false;
+  fs.writeFileSync = function(file, ...args) {
+    if (file === meta && !interleaved) {
+      interleaved = true;
+      const winner = capsule.Capsule.create(dir, { run_id: 'winning-run', capsule_id: 'winning-cap' });
+      winner.append('plan', 'winner', { task_id: 'first' });
+    }
+    return write.call(this, file, ...args);
+  };
+  try {
+    assert.throws(() => capsule.Capsule.create(dir, { run_id: 'losing-run', capsule_id: 'losing-cap' }),
+      error => error.code === 'capsule.exists');
+    assert.ok(interleaved, 'Both creators must pass the original existence check');
+    assert.strictEqual(capsule.Capsule.open(dir).meta.run_id, 'winning-run');
+    assert.strictEqual(capsule.Capsule.open(dir).entries()[0].payload.task_id, 'first');
+    assert.strictEqual(capsule.verify(dir).entry_count, 1);
+  } finally { fs.writeFileSync = write; cleanup(dir); }
+});
+
+test('create preserves a journal that appears immediately before its initial write', () => {
+  const dir = tempDir('create-journal-race');
+  const journal = path.join(dir, capsule.JOURNAL_FILE);
+  const write = fs.writeFileSync;
+  let interleaved = false;
+  fs.writeFileSync = function(file, ...args) {
+    if (file === journal && !interleaved) {
+      interleaved = true;
+      write.call(this, file, 'prior journal evidence\n');
+    }
+    return write.call(this, file, ...args);
+  };
+  try {
+    assert.throws(() => capsule.Capsule.create(dir), error => error.code === 'capsule.exists');
+    assert.ok(interleaved);
+    assert.strictEqual(fs.readFileSync(journal, 'utf8'), 'prior journal evidence\n');
+  } finally { fs.writeFileSync = write; cleanup(dir); }
+});
+
 test('append links every entry to its predecessor and verify passes', () => {
   const dir = tempDir('append');
   try {

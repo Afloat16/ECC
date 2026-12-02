@@ -137,7 +137,9 @@ class Capsule {
 
   static create(dir, options = {}) {
     const resolved = path.resolve(dir);
-    if (fs.existsSync(path.join(resolved, META_FILE))) {
+    const metaPath = path.join(resolved, META_FILE);
+    const journalPath = path.join(resolved, JOURNAL_FILE);
+    if (fs.existsSync(metaPath) || fs.existsSync(journalPath)) {
       throw new CapsuleError('capsule.exists', `capsule already exists at ${resolved}`);
     }
     const meta = {
@@ -151,8 +153,13 @@ class Capsule {
     const failure = metadataFailure(meta);
     if (failure) throw new CapsuleError(failure.code, failure.reason);
     fs.mkdirSync(resolved, { recursive: true });
-    fs.writeFileSync(path.join(resolved, META_FILE), canonicalJson(meta) + '\n', 'utf8');
-    fs.writeFileSync(path.join(resolved, JOURNAL_FILE), '', 'utf8');
+    try {
+      fs.writeFileSync(metaPath, canonicalJson(meta) + '\n', { encoding: 'utf8', flag: 'wx' });
+      fs.writeFileSync(journalPath, '', { encoding: 'utf8', flag: 'wx' });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new CapsuleError('capsule.exists', `capsule already exists at ${resolved}`);
+      throw error;
+    }
     return new Capsule(resolved, meta, options);
   }
 
