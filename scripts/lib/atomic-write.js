@@ -101,12 +101,15 @@ function writeFileAtomic(filePath, content, options = {}) {
     // Restore existing permissions after writing, without applying the process umask a second time.
     if (existingMode !== undefined) fs.fchmodSync(descriptor, existingMode);
     fs.fsyncSync(descriptor);
-    fs.closeSync(descriptor);
+    const completedDescriptor = descriptor;
     descriptor = undefined;
+    // A failed close may already have released the descriptor. Never retry it:
+    // the descriptor number could now refer to another file.
+    fs.closeSync(completedDescriptor);
     renameAtomic(tempPath, resolvedPath, options);
   } catch (error) {
     if (descriptor !== undefined) {
-      fs.closeSync(descriptor);
+      try { fs.closeSync(descriptor); } catch { /* Preserve the write failure and continue cleanup. */ }
     }
     // If the parent was replaced, this pathname may now name somebody else's
     // file. Leave the private staging file in its original directory.
@@ -116,7 +119,9 @@ function writeFileAtomic(filePath, content, options = {}) {
     } catch (_error) {
       parentUnchanged = false;
     }
-    if (parentUnchanged) fs.rmSync(tempPath, { force: true });
+    if (parentUnchanged) {
+      try { fs.rmSync(tempPath, { force: true }); } catch { /* Preserve the publication failure. */ }
+    }
     throw error;
   }
 

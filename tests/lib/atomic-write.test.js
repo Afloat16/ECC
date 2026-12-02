@@ -13,13 +13,14 @@ const source = fs.readFileSync(filename, 'utf8');
 // fsync, replacement and cleanup remain real; fault injection is module-local.
 // clockStep 'requested' advances the fake clock by exactly the wait the helper
 // asked for, which exposes attempt caps that undercut the elapsed budget.
-function loadHelper(platform, rename, { clockStep = 25, read = fs.readFileSync } = {}) {
+function loadHelper(platform, rename, { clockStep = 25, read = fs.readFileSync, overrides = {} } = {}) {
   let elapsed = 0;
   let waits = 0;
   const timeouts = [];
   const filesystem = Object.create(fs);
   filesystem.renameSync = rename;
   filesystem.readFileSync = read;
+  Object.assign(filesystem, overrides);
   const module = { exports: {} };
   vm.runInNewContext(source, {
     module, exports: module.exports,
@@ -308,6 +309,42 @@ test('Windows reader does not retry unrelated IO or JSON parse failures', ({ des
   assert.throws(() => JSON.parse(invalid.readFileWithSharingRetry(destination, 'utf8')), /JSON|property|Unexpected/);
   assert.strictEqual(reads, 1);
   assert.strictEqual(invalid.waits(), 0);
+});
+
+test('a failed staging close is not retried and still removes the temporary file', ({ root, destination }) => {
+  const expected = sharingError('EIO');
+  let closes = 0;
+  const helper = loadHelper(process.platform, fs.renameSync, { overrides: {
+    closeSync(fd) { closes++; fs.closeSync(fd); throw expected; },
+  } });
+  assert.throws(() => helper.writeFileAtomic(destination, 'new'), error => error === expected);
+  assert.strictEqual(closes, 1);
+  assert.strictEqual(fs.readFileSync(destination, 'utf8'), 'old');
+  assert.deepStrictEqual(fs.readdirSync(root), ['state.json']);
+});
+
+test('cleanup close failure preserves the write error and still removes staging', ({ root, destination }) => {
+  const expected = Object.freeze(sharingError('ENOSPC'));
+  let closes = 0;
+  const helper = loadHelper(process.platform, fs.renameSync, { overrides: {
+    fsyncSync() { throw expected; },
+    closeSync(fd) { closes++; fs.closeSync(fd); throw sharingError('EIO'); },
+  } });
+  assert.throws(() => helper.writeFileAtomic(destination, 'new'), error => error === expected);
+  assert.strictEqual(closes, 1);
+  assert.strictEqual(fs.readFileSync(destination, 'utf8'), 'old');
+  assert.deepStrictEqual(fs.readdirSync(root), ['state.json']);
+});
+
+test('temporary removal failure does not replace the publication error', ({ destination }) => {
+  const expected = Object.freeze(sharingError('EXDEV'));
+  let removals = 0;
+  const helper = loadHelper(process.platform, () => { throw expected; }, { overrides: {
+    rmSync() { removals++; throw sharingError('EPERM'); },
+  } });
+  assert.throws(() => helper.writeFileAtomic(destination, 'new'), error => error === expected);
+  assert.strictEqual(removals, 1);
+  assert.strictEqual(fs.readFileSync(destination, 'utf8'), 'old');
 });
 
 console.log(`Results: Passed: ${passed}, Failed: ${failed}`);
