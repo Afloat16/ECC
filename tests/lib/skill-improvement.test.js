@@ -182,5 +182,30 @@ test('evaluation scaffold compares amended and baseline performance', () => {
   assert.strictEqual(evaluation.recommendation, 'promote-amendment');
 });
 
+test('amendment proposals honor the configured minimum failure evidence', () => {
+  const failedRun = task => createSkillObservation({ task, skill: { id: 'api-design' }, success: false });
+  const records = [failedRun('Review auth'), failedRun('Review billing')];
+  const insufficient = proposeSkillAmendment('api-design', records, { minFailureCount: 3 });
+  assert.strictEqual(insufficient.status, 'insufficient-evidence');
+  assert.strictEqual(insufficient.patch, null);
+  assert.ok(insufficient.rationale.some(reason => reason.includes('3')));
+  const sufficient = proposeSkillAmendment('api-design', [...records, failedRun('Review retries')], { minFailureCount: 3 });
+  assert.strictEqual(sufficient.status, 'proposed');
+  assert.strictEqual(sufficient.evidence.failures, 3);
+  assert.ok(sufficient.patch.preview.includes('## Failure-Driven Amendments'));
+  assert.strictEqual(proposeSkillAmendment('api-design', [failedRun('Legacy default')]).status, 'proposed');
+});
+
+test('amendment proposals require failures, even when successful observations are plentiful', () => {
+  const records = Array.from({ length: 5 }, () => createSkillObservation({
+    task: 'Review API', skill: { id: 'api-design' }, success: true
+  }));
+  for (const input of [[], records]) {
+    const proposal = proposeSkillAmendment('api-design', input, { minFailureCount: 3 });
+    assert.strictEqual(proposal.status, 'insufficient-evidence');
+    assert.strictEqual(proposal.patch, null);
+  }
+});
+
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);

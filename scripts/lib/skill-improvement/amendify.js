@@ -32,14 +32,15 @@ function summarizePatchPreview(skillId, health) {
 }
 
 function proposeSkillAmendment(skillId, records, options = {}) {
+  const minFailureCount = options.minFailureCount || 1;
   const report = buildSkillHealthReport(records, {
     ...options,
     skillId,
-    minFailureCount: options.minFailureCount || 1
+    minFailureCount
   });
   const [health] = report.skills;
 
-  if (!health || health.failures === 0) {
+  if (!health || health.failures === 0 || health.failures < minFailureCount) {
     return {
       schemaVersion: AMENDMENT_SCHEMA_VERSION,
       skill: {
@@ -47,7 +48,7 @@ function proposeSkillAmendment(skillId, records, options = {}) {
         path: null
       },
       status: 'insufficient-evidence',
-      rationale: ['No failed observations were available for this skill.'],
+      rationale: [`At least ${minFailureCount} failed observations are required; ${health ? health.failures : 0} are available for this skill.`],
       patch: null
     };
   }
