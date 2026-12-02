@@ -8,6 +8,7 @@ integer frames so a sequence is exactly the sum of its clips.
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 
 __all__ = [
@@ -33,10 +34,12 @@ _NTSC_TOL = 0.02
 def fps_fraction(fps: float | Fraction) -> Fraction:
     """Exact frame rate as a Fraction, snapping NTSC-family decimals."""
     if isinstance(fps, Fraction):
+        if fps <= 0:
+            raise ValueError(f"fps must be finite and positive, got {fps!r}")
         return fps
     fps = float(fps)
-    if fps <= 0:
-        raise ValueError(f"fps must be positive, got {fps!r}")
+    if not math.isfinite(fps) or fps <= 0:
+        raise ValueError(f"fps must be finite and positive, got {fps!r}")
     for nominal, exact in _NTSC.items():
         if abs(fps - nominal) < _NTSC_TOL:
             return exact
@@ -54,9 +57,8 @@ def seconds_to_frames(seconds: float, fps: float | Fraction) -> int:
     """Quantise seconds to whole frames, rounding half away from zero."""
     f = fps_fraction(fps)
     exact = Fraction(float(seconds)).limit_denominator(1_000_000) * f
-    floor = exact.numerator // exact.denominator
-    rem = exact - floor
-    return int(floor + (1 if rem >= Fraction(1, 2) else 0))
+    half = Fraction(1, 2) if exact >= 0 else Fraction(-1, 2)
+    return int(exact + half)
 
 
 def frames_to_rational(frames: int, fps: float | Fraction) -> str:

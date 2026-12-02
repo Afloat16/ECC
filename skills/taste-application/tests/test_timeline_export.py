@@ -35,6 +35,32 @@ class TimebaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             timeline.fps_fraction(-3)
 
+    def test_fraction_frame_rates_require_a_positive_timebase(self):
+        for fps in (Fraction(0), Fraction(-30000, 1001)):
+            with self.subTest(fps=fps):
+                with self.assertRaises(ValueError):
+                    timeline.fps_fraction(fps)
+                with self.assertRaises(ValueError):
+                    timeline.frame_duration(fps)
+        exact = Fraction(30000, 1001)
+        self.assertEqual(timeline.fps_fraction(exact), exact)
+        self.assertEqual(timeline.frame_duration(exact), Fraction(1001, 30000))
+
+    def test_nonfinite_frame_rates_raise_a_validation_error(self):
+        for fps in (float("inf"), float("-inf"), float("nan")):
+            with self.subTest(fps=fps):
+                with self.assertRaisesRegex(ValueError, "finite.*positive|positive.*finite"):
+                    timeline.fps_fraction(fps)
+
+    def test_quantization_is_symmetric_at_negative_half_frames(self):
+        for fps in (24, Fraction(30000, 1001)):
+            for frame_position, expected in ((0.49, 0), (0.5, 1), (0.51, 1), (1.5, 2), (2.5, 3)):
+                with self.subTest(fps=fps, frame_position=frame_position):
+                    seconds = frame_position / float(fps)
+                    self.assertEqual(timeline.seconds_to_frames(seconds, fps), expected)
+                    self.assertEqual(timeline.seconds_to_frames(-seconds, fps), -expected)
+        self.assertEqual(timeline.seconds_to_rational(-1 / 48, 24), "-1/24s")
+
     def test_seconds_to_frames_rounds_half_away_from_zero(self):
         self.assertEqual(timeline.seconds_to_frames(0.5, 24), 12)
         self.assertEqual(timeline.seconds_to_frames(1.25, 24), 30)
