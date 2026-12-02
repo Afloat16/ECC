@@ -143,6 +143,30 @@ function runTests() {
     }
   })) passed++; else failed++;
 
+  if (test('flat rule projections reject ambiguous destination names', () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ecc-flat-collision-'));
+    try {
+      fs.mkdirSync(path.join(repoRoot, 'rules', 'common', 'api'), { recursive: true });
+      fs.writeFileSync(path.join(repoRoot, 'rules', 'common', 'api-errors.md'), 'first rule');
+      fs.writeFileSync(path.join(repoRoot, 'rules', 'common', 'api', 'errors.md'), 'second rule');
+      for (const target of ['cursor', 'zed', 'codebuddy', 'joycode']) {
+        assert.throws(() => getInstallTargetAdapter(target).planOperations({
+          repoRoot, projectRoot: path.join(repoRoot, 'project'),
+          modules: [{ id: 'rules-core', paths: ['rules'] }],
+        }), /[Cc]ollision.*common.*api.*errors/);
+      }
+      fs.rmSync(path.join(repoRoot, 'rules', 'common', 'api-errors.md'));
+      const operations = getInstallTargetAdapter('zed').planOperations({
+        repoRoot, projectRoot: path.join(repoRoot, 'project'),
+        modules: [{ id: 'rules-core', paths: ['rules'] }],
+      });
+      assert.strictEqual(operations.length, 1);
+      assert.ok(operations[0].destinationPath.endsWith('common-api-errors.md'));
+    } finally {
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  })) passed++; else failed++;
+
   if (test('resolves cursor adapter root and install-state path from project root', () => {
     const adapter = getInstallTargetAdapter('cursor');
     const projectRoot = '/workspace/app';

@@ -300,6 +300,20 @@ function createNamespacedFlatRuleOperations(adapter, moduleId, sourceRelativePat
     }
   }
 
+  return assertUniqueFlatDestinations(operations);
+}
+
+function assertUniqueFlatDestinations(operations) {
+  const sourcesByDestination = new Map();
+  for (const operation of operations) {
+    const resolved = path.resolve(operation.destinationPath);
+    const destination = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    const previousSource = sourcesByDestination.get(destination);
+    if (previousSource && previousSource !== operation.sourceRelativePath) {
+      throw new Error(`Flat install path collision at ${operation.destinationPath}: ${previousSource} and ${operation.sourceRelativePath}`);
+    }
+    sourcesByDestination.set(destination, operation.sourceRelativePath);
+  }
   return operations;
 }
 
@@ -361,7 +375,7 @@ function createFlatFileOperations({
     }
   }
 
-  return operations;
+  return assertUniqueFlatDestinations(operations);
 }
 
 function createFlatRuleOperations(options) {
