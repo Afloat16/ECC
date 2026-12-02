@@ -136,7 +136,7 @@ function writeFileNoFollow(filePath, content, mode, trustedRoot, action, writeOp
   });
 }
 
-function readFileWithMetadataNoFollow(filePath, encoding) {
+function readFileWithMetadataNoFollow(filePath, encoding, expectedStat) {
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   const fileDescriptor = fs.openSync(filePath, flags);
 
@@ -144,6 +144,11 @@ function readFileWithMetadataNoFollow(filePath, encoding) {
     const stat = fs.fstatSync(fileDescriptor);
     if (!stat.isFile()) {
       throw new Error(`Refusing to read non-file path: ${filePath}`);
+    }
+    if (expectedStat && !hasSameFileIdentity(
+      expectedStat, fs.fstatSync(fileDescriptor, { bigint: true })
+    )) {
+      throw new Error(`Refusing to read changed file path: ${filePath}`);
     }
     return {
       content: fs.readFileSync(fileDescriptor, encoding),
@@ -207,6 +212,50 @@ function copyContainedFile(sourcePath, destinationPath, trustedRoot, action) {
   );
 }
 
+function retainedRemovalError(quarantinePath, action, error, recoveryError) {
+  const retainedError = new Error(
+    `Unable to ${action}: ${error.message}; remaining content preserved at ${quarantinePath}.`
+  );
+  retainedError.cause = error;
+  retainedError.code = error.code;
+  retainedError.retainedPath = quarantinePath;
+  retainedError.recoveryError = recoveryError;
+  return retainedError;
+}
+
+function recoverFailedRemoval(quarantinePath, destinationPath, trustedRoot, action, error, expectedStat) {
+  try {
+    const source = readFileWithMetadataNoFollow(quarantinePath, undefined, expectedStat);
+    writeContainedFile(
+      destinationPath,
+      source.content,
+      trustedRoot,
+      `restore after failed ${action}`,
+      source.mode & 0o777,
+      { expectedContent: { kind: 'absent' } }
+    );
+  } catch (recoveryError) {
+    throw retainedRemovalError(quarantinePath, action, error, recoveryError);
+  }
+
+  // The original path is restored. Failure to clean the redundant snapshot must
+  // not hide the deletion error or retry removal of the recovered destination.
+  try {
+    const currentStat = fs.lstatSync(quarantinePath, { bigint: true });
+    if (!hasSameFileIdentity(expectedStat, currentStat)) throw createChangedDestinationError(action);
+    fs.unlinkSync(quarantinePath);
+  } catch (cleanupError) {
+    throw retainedRemovalError(quarantinePath, action, error, cleanupError);
+  }
+  try {
+    fs.rmdirSync(path.dirname(quarantinePath));
+  } catch (cleanupError) {
+    // Only an empty temporary directory remains after unlinking the snapshot.
+    error.cleanupError = cleanupError;
+  }
+  throw error;
+}
+
 function removeContainedPath(destinationPath, trustedRoot, action, options = {}) {
   const existingDestination = getContainedExistingPath(
     destinationPath,
@@ -252,10 +301,14 @@ function removeContainedPath(destinationPath, trustedRoot, action, options = {})
     throw createChangedDestinationError(action);
   }
 
-  if (quarantinedStat.isDirectory() && !options.recursive) {
-    fs.rmdirSync(quarantinePath);
-  } else {
-    fs.rmSync(quarantinePath, options);
+  try {
+    if (quarantinedStat.isDirectory() && !options.recursive) {
+      fs.rmdirSync(quarantinePath);
+    } else {
+      fs.rmSync(quarantinePath, options);
+    }
+  } catch (error) {
+    recoverFailedRemoval(quarantinePath, finalDestination, trustedRoot, action, error, quarantinedStat);
   }
   fs.rmdirSync(quarantineDir);
   return finalDestination;

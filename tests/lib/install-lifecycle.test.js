@@ -3757,6 +3757,142 @@ function runTests() {
     }
   })) passed++; else failed++;
 
+  if (test('failed quarantined file removal restores the original managed path', () => {
+    const root = createTempDir('install-remove-failure-');
+    const targetRoot = path.join(root, 'managed');
+    const destinationPath = path.join(targetRoot, 'entry.md');
+    const removalError = Object.assign(new Error('injected deletion failure'), { code: 'EACCES' });
+    const fileSystem = {
+      ...fs,
+      rmSync(candidate, options) {
+        if (path.basename(path.dirname(candidate)).startsWith('.ecc-remove-')) throw removalError;
+        return fs.rmSync(candidate, options);
+      },
+    };
+    const { removeContainedPath } = createFileSystemLoader(fileSystem)(
+      require.resolve('../../scripts/lib/install/contained-fs')
+    );
+    try {
+      fs.mkdirSync(targetRoot);
+      assert.strictEqual(removeContainedPath(destinationPath, targetRoot, 'uninstall'), null);
+      fs.writeFileSync(destinationPath, 'keep this content\n', { mode: 0o640 });
+      assert.throws(() => removeContainedPath(destinationPath, targetRoot, 'uninstall'),
+        error => error === removalError);
+      assert.strictEqual(fs.readFileSync(destinationPath, 'utf8'), 'keep this content\n');
+      if (process.platform !== 'win32') assert.strictEqual(fs.statSync(destinationPath).mode & 0o777, 0o640);
+      assert.deepStrictEqual(fs.readdirSync(root), ['managed']);
+    } finally {
+      cleanup(root);
+    }
+  })) passed++; else failed++;
+
+  if (test('failed removal preserves both a new destination and quarantined content', () => {
+    const root = createTempDir('install-remove-conflict-');
+    const targetRoot = path.join(root, 'managed');
+    const destinationPath = path.join(targetRoot, 'entry.md');
+    const removalError = Object.assign(new Error('injected deletion failure'), { code: 'EACCES' });
+    const fileSystem = {
+      ...fs,
+      rmSync(candidate, options) {
+        if (path.basename(path.dirname(candidate)).startsWith('.ecc-remove-')) {
+          fs.writeFileSync(destinationPath, 'new user content\n');
+          throw removalError;
+        }
+        return fs.rmSync(candidate, options);
+      },
+    };
+    const { removeContainedPath } = createFileSystemLoader(fileSystem)(
+      require.resolve('../../scripts/lib/install/contained-fs')
+    );
+    try {
+      fs.mkdirSync(targetRoot);
+      fs.writeFileSync(destinationPath, 'old managed content\n');
+      assert.throws(() => removeContainedPath(destinationPath, targetRoot, 'uninstall'), error => {
+        assert.strictEqual(error.cause, removalError);
+        assert.strictEqual(error.code, 'EACCES');
+        assert.ok(error.retainedPath);
+        assert.ok(error.message.includes(error.retainedPath));
+        assert.strictEqual(fs.readFileSync(error.retainedPath, 'utf8'), 'old managed content\n');
+        return true;
+      });
+      assert.strictEqual(fs.readFileSync(destinationPath, 'utf8'), 'new user content\n');
+    } finally {
+      cleanup(root);
+    }
+  })) passed++; else failed++;
+
+  if (test('failed removal refuses a changed quarantine and reports incomplete recovery cleanup', () => {
+    for (const failure of ['replaced', 'cleanup']) {
+      const root = createTempDir('install-remove-recovery-');
+      const targetRoot = path.join(root, 'managed');
+      const destinationPath = path.join(targetRoot, 'entry.md');
+      const removalError = new Error('injected deletion failure');
+      const fileSystem = {
+        ...fs,
+        rmSync(candidate, options) {
+          if (path.basename(path.dirname(candidate)).startsWith('.ecc-remove-')) {
+            if (failure === 'replaced') {
+              fs.renameSync(candidate, `${candidate}.original`);
+              fs.writeFileSync(candidate, 'replacement quarantine\n');
+            }
+            throw removalError;
+          }
+          return fs.rmSync(candidate, options);
+        },
+        unlinkSync(candidate) {
+          if (failure === 'cleanup' && path.basename(path.dirname(candidate)).startsWith('.ecc-remove-')) {
+            throw new Error('injected cleanup failure');
+          }
+          return fs.unlinkSync(candidate);
+        },
+      };
+      const { removeContainedPath } = createFileSystemLoader(fileSystem)(
+        require.resolve('../../scripts/lib/install/contained-fs')
+      );
+      try {
+        fs.mkdirSync(targetRoot);
+        fs.writeFileSync(destinationPath, 'managed content\n');
+        assert.throws(() => removeContainedPath(destinationPath, targetRoot, 'uninstall'), error => {
+          assert.strictEqual(error.cause, removalError);
+          assert.ok(error.retainedPath);
+          assert.ok(error.message.includes(error.retainedPath));
+          assert.ok(fs.existsSync(error.retainedPath));
+          if (failure === 'replaced') {
+            assert.match(error.recoveryError.message, /changed file/);
+            assert.strictEqual(fs.existsSync(destinationPath), false);
+            assert.strictEqual(fs.readFileSync(`${error.retainedPath}.original`, 'utf8'), 'managed content\n');
+          } else {
+            assert.match(error.recoveryError.message, /cleanup failure/);
+            assert.strictEqual(fs.readFileSync(destinationPath, 'utf8'), 'managed content\n');
+            assert.strictEqual(fs.readFileSync(error.retainedPath, 'utf8'), 'managed content\n');
+          }
+          return true;
+        });
+      } finally {
+        cleanup(root);
+      }
+    }
+  })) passed++; else failed++;
+
+  if (test('failed directory removal reports where the remaining contents were retained', () => {
+    const root = createTempDir('install-remove-directory-');
+    const targetRoot = path.join(root, 'managed');
+    const destinationPath = path.join(targetRoot, 'directory');
+    const { removeContainedPath } = require('../../scripts/lib/install/contained-fs');
+    try {
+      fs.mkdirSync(destinationPath, { recursive: true });
+      fs.writeFileSync(path.join(destinationPath, 'user.md'), 'user content\n');
+      assert.throws(() => removeContainedPath(destinationPath, targetRoot, 'clean up'), error => {
+        assert.ok(error.retainedPath);
+        assert.ok(error.message.includes(error.retainedPath));
+        assert.strictEqual(fs.readFileSync(path.join(error.retainedPath, 'user.md'), 'utf8'), 'user content\n');
+        return true;
+      });
+    } finally {
+      cleanup(root);
+    }
+  })) passed++; else failed++;
+
   if (test('uninstall restores previous JSON snapshots for template and remove operations', () => {
     const homeDir = createTempDir('install-lifecycle-home-');
     const projectRoot = createTempDir('install-lifecycle-project-');
